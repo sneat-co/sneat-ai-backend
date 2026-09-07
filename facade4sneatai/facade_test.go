@@ -262,7 +262,7 @@ func TestBirthdayCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.dob["vanya"] != "2015-09-11" || len(p.happenings) != 1 || p.happenings[0].Slots[0].Date != "2026-09-11" || p.happenings[0].ContactIDs[0] != "vanya" {
+	if p.dob["vanya"] != "2015-09-11" || len(p.happenings) != 1 || p.happenings[0].Slots[0].Date != "2026-09-11" || p.happenings[0].Slots[0].ID != SingleSlotID || p.happenings[0].ContactIDs[0] != "vanya" {
 		t.Fatalf("%+v %+v", p.dob, p.happenings)
 	}
 	if len(c.Result.Links) != 2 || !strings.Contains(c.Result.Links[1], "/contact/vanya") {
@@ -274,6 +274,18 @@ func TestBirthdayCommit(t *testing.T) {
 		Objects: []actionspec.Text{{Text: "present"}}, Contacts: []actionspec.ContactRef{{Mention: "Vanya"}}, Deadline: &actionspec.DateRef{Before: &actionspec.Anchor{BirthdayOf: &actionspec.ContactRef{Mention: "Vanya"}}}}}}})
 	if err != nil || !v.Validation.CanCommit || v.Semantic.Operations[0].Deadline.Resolved != "2026-09-11" {
 		t.Fatalf("%v %+v", err, v.Validation)
+	}
+}
+
+func TestSingleAppointmentUsesOnceSlot(t *testing.T) {
+	ctx, f, p := setup(t)
+	sem := actionspec.Semantic{Schedule: &actionspec.Schedule{Activity: &actionspec.Text{Text: "dentist"}, Contacts: []actionspec.ContactRef{{Mention: "Vasilisa"}}, Slots: []actionspec.Slot{{Weekday: "fr", Time: "16:30", Repeats: "once"}}}}
+	if _, err := f.CommitAction(ctx, dto4sneatai.CommitActionRequest{ActionRequest: dto4sneatai.ActionRequest{SpaceRequest: dto4spaceus.NewSpaceRequest(spaceID), ActionID: "act_dentist1"}, Semantic: &sem}); err != nil {
+		t.Fatal(err)
+	}
+	h := p.happenings[0]
+	if h.Type != "single" || h.Kind != "appointment" || h.Slots[0].ID != SingleSlotID || h.Slots[0].Date != "2026-09-11" || h.Slots[0].Start != "16:30" {
+		t.Fatalf("%+v", h)
 	}
 }
 

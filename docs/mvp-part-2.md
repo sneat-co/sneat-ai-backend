@@ -142,6 +142,15 @@ so the resolver becomes a thin client of them; provider roles (dentist,
 teacher) as linkage roles so "my dentist" resolves to a contact instead of
 becoming free text in the appointment title.
 
+### 5b. Listus accepts an empty item ID
+
+`facade4listus.CreateListItems` only generates an item ID when the caller's
+ID collides; an empty ID passes through and the list record then fails
+validation ("items[0].id missing"). The web client always proposes an ID, so
+the bug was invisible. Part 1 works around it in the sneat-go adapter
+(proposes a random ID); part 2 should make the facade generate an ID when
+none is supplied.
+
 ### 6. Listus deep link to a single item
 
 There is no per-item route in Listus (only `/list/:listType/:listID`). Part 1

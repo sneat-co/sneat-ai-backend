@@ -537,13 +537,13 @@ func (f *Facade) performCommit(ctx facade.ContextWithUser, sc *spaceCtx, dbo *db
 		title := i18n4sneatai.T(lang, "title.birthday", name)
 		if prev != nil && prev.HappeningID != "" {
 			// amend date/title of the existing birthday event
-			if err := f.ports.Calendar.UpdateSlot(ctx, userID, spaceID, prev.HappeningID, ports.Slot{ID: "day", Repeats: "once", Date: b.Date.Resolved, Start: "00:00", End: "23:59"}); err != nil {
+			if err := f.ports.Calendar.UpdateSlot(ctx, userID, spaceID, prev.HappeningID, ports.Slot{ID: SingleSlotID, Repeats: "once", Date: b.Date.Resolved, Start: "00:00", End: "23:59"}); err != nil {
 				return result, err
 			}
 			result.HappeningID = prev.HappeningID
 		} else {
 			id, err := f.ports.Calendar.CreateHappening(ctx, userID, spaceID, ports.HappeningInput{Type: "single", Kind: "event", Title: title,
-				Slots: []ports.Slot{{ID: "day", Repeats: "once", Date: b.Date.Resolved, Start: "00:00", End: "23:59"}}, ContactIDs: []string{b.Contact.ContactID}, TimeZone: sc.info.Timezone})
+				Slots: []ports.Slot{{ID: SingleSlotID, Repeats: "once", Date: b.Date.Resolved, Start: "00:00", End: "23:59"}}, ContactIDs: []string{b.Contact.ContactID}, TimeZone: sc.info.Timezone})
 			if err != nil {
 				return result, fmt.Errorf("create birthday event: %w", err)
 			}
@@ -577,6 +577,9 @@ func (f *Facade) amendSchedule(ctx facade.ContextWithUser, sc *spaceCtx, lang st
 	var changes []string
 	for _, sl := range s.Schedule.Slots {
 		ps := portSlot(sl, sc.info.Timezone)
+		if existing != nil && existing.Type == "single" && len(s.Schedule.Slots) == 1 {
+			ps.ID = SingleSlotID
+		}
 		if existing != nil {
 			same := false
 			for _, es := range existing.Slots {
@@ -658,6 +661,11 @@ func happeningInput(lang string, s actionspec.Semantic, tz string) ports.Happeni
 		}
 		in.Slots = append(in.Slots, ps)
 	}
+	if in.Type == "single" && len(in.Slots) == 1 {
+		// Calendarius requires the single slot of a one-off happening to be
+		// keyed "once".
+		in.Slots[0].ID = SingleSlotID
+	}
 	for _, c := range sc.Contacts {
 		if c.ContactID != "" {
 			in.ContactIDs = append(in.ContactIDs, c.ContactID)
@@ -666,6 +674,9 @@ func happeningInput(lang string, s actionspec.Semantic, tz string) ports.Happeni
 	_ = lang
 	return in
 }
+
+// SingleSlotID is the slot key Calendarius expects on a one-off happening.
+const SingleSlotID = "once"
 
 // itemTitle renders a shopping item title. Part 1 of the MVP has no contact
 // link on Listus items, so the contacts are rendered into the title in the

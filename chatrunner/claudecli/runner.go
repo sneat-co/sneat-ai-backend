@@ -144,11 +144,22 @@ func sanitizedEnviron(workDir string, request ports.ChatTurnRequest) []string {
 		out = append(out, kv)
 	}
 	out = append(out,
-		"SNEAT_API_TOKEN="+request.Token,
+		"SNEAT_API_TOKEN="+bareToken(request.Token),
 		"SNEAT_API_BASE_URL="+request.APIBaseURL,
 		"SNEAT_CONFIG_DIR="+filepath.Join(workDir, "cfg"),
 	)
 	return out
+}
+
+// bareToken strips a "Bearer " scheme from an Authorization header value:
+// the sneat CLI adds the scheme itself, so passing the header through
+// verbatim produced "Bearer Bearer …" and a 401 on every CLI call.
+func bareToken(token string) string {
+	token = strings.TrimSpace(token)
+	if len(token) > 7 && strings.EqualFold(token[:7], "bearer ") {
+		return strings.TrimSpace(token[7:])
+	}
+	return token
 }
 
 // RunTurn spawns one `claude -p` process for request and parses its

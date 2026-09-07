@@ -552,7 +552,10 @@ func (f *Facade) performCommit(ctx facade.ContextWithUser, sc *spaceCtx, dbo *db
 			}
 			result.HappeningID = prev.HappeningID
 		} else {
-			id, err := f.ports.Calendar.CreateHappening(ctx, userID, spaceID, ports.HappeningInput{Type: "single", Kind: "event", Title: title,
+			// No Kind on purpose: kind=event is Calendarius' event-planning
+			// projection with its own strict schedule rules; a birthday is a
+			// plain dated happening linked to the contact.
+			id, err := f.ports.Calendar.CreateHappening(ctx, userID, spaceID, ports.HappeningInput{Type: "single", Title: title,
 				Slots: []ports.Slot{{ID: SingleSlotID, Repeats: "once", Date: b.Date.Resolved, Start: "00:00", End: "23:59"}}, ContactIDs: []string{b.Contact.ContactID}, TimeZone: firstNonEmpty(sc.info.Timezone, "UTC")})
 			if err != nil {
 				return result, fmt.Errorf("create birthday event: %w", err)

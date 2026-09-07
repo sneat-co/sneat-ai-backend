@@ -136,12 +136,13 @@ func TestScheduleIncompleteAsksCombined(t *testing.T) {
 }
 
 func TestDentistFridayAsksWhoAndTime(t *testing.T) {
-	s := actionspec.Semantic{Schedule: &actionspec.Schedule{Activity: &actionspec.Text{Text: "dentist"}, Slots: []actionspec.Slot{{Weekday: "fr", Repeats: "once"}}}}
+	// no repeats given: an appointment defaults to once instead of asking
+	s := actionspec.Semantic{Schedule: &actionspec.Schedule{Activity: &actionspec.Text{Text: "dentist"}, Slots: []actionspec.Slot{{Weekday: "fr"}}}}
 	v := Validate(ctx("en"), s)
 	if v.CanCommit || v.Semantic.Schedule.Kind != actionspec.ScheduleKindAppointment {
 		t.Fatalf("%+v", v)
 	}
-	if len(v.Questions) != 1 || !strings.Contains(v.Questions[0].Text, "Who is dentist for, and what time") {
+	if len(v.Questions) != 1 || !strings.Contains(v.Questions[0].Text, "Who is dentist for, and what time") || hasCode(v, CodeRecurrenceUnknown) {
 		t.Fatalf("%+v", v.Questions)
 	}
 	full := actionspec.Semantic{Schedule: &actionspec.Schedule{Activity: &actionspec.Text{Text: "стоматолог", Language: "ru"}, Contacts: []actionspec.ContactRef{{Mention: "Василисы"}}, Slots: []actionspec.Slot{{Weekday: "fr", Time: "16:30", Repeats: "once"}}}}

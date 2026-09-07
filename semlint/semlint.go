@@ -515,6 +515,12 @@ func (l *linter) lintSchedule() string {
 		if sl.Repeats == "" && sc.Repeats != "" {
 			sl.Repeats = sc.Repeats
 		}
+		if sl.Repeats == "" && sc.Kind == actionspec.ScheduleKindAppointment {
+			// An appointment is a one-off unless the user says otherwise; asking
+			// "does the dentist repeat weekly?" is a low-value question.
+			sl.Repeats = actionspec.RepeatOnce
+			l.add(Issue{Code: CodeDefaultApplied, Severity: SeverityInfo, Path: path + ".repeats", Importance: actionspec.ImportanceOptional, Message: "repeats=once (appointment)"})
+		}
 		if sl.Repeats == "" {
 			repeatsMissing = append(repeatsMissing, sl.Weekday)
 		}

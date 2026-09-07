@@ -25,3 +25,25 @@ jobs:
     with:
       GOPRIVATE: github.com/sneat-co
       goprivate_git_host: github.com/sneat-co
+
+  # e2e/ is a separate Go module (chatwright.dev/runtime is not a dependency
+  # of the root module) so it is not covered by the `go` job above. This job
+  # only compiles it and runs its offline tests (a fake `claude` binary, no
+  # real claude process, no sneat-local-server/CLI build) — cheap and
+  # deterministic. The live suite (TestLive_*, gated by SNEAT_AI_E2E=1) spawns
+  # real `claude` processes against a locally built sneat-local-server and
+  # sneat CLI and costs real API usage; it is intentionally kept out of CI —
+  # run it locally, see e2e/README.md.
+  e2e-offline:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: e2e
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: e2e/go.mod
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test ./... -run 'Offline' -count=1

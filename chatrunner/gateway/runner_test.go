@@ -102,11 +102,11 @@ func TestRunTurnCommitsWhenValid(t *testing.T) {
 		commit: dto4sneatai.CommitActionResponse{ActionID: "act_1", Status: dbo4sneatai.StatusCommitted, Reply: "Added milk to Groceries", Result: dbo4sneatai.CommitResult{Links: []string{"https://sneat.app/l/1"}}},
 	}
 	client := &fakeClient{text: "```json\n{\"semantic\":{\"kind\":\"buy\",\"operations\":[{\"objects\":[{\"text\":\"milk\",\"language\":\"en\"}]}]},\"language\":\"en\"}\n```"}
-	got, err := newRunner(client, p).RunTurn(context.Background(), turn("Buy milk"))
+	got, err := newRunner(client, p).RunTurn(context.Background(), turn("Buy milk for Vasilisa"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.created) != 1 || p.created[0].Semantic.Kind != actionspec.KindBuy || p.created[0].Utterance != "Buy milk" {
+	if len(p.created) != 1 || p.created[0].Semantic.Kind != actionspec.KindBuy || p.created[0].Utterance != "Buy milk for Vasilisa" {
 		t.Fatalf("create: %+v", p.created)
 	}
 	if len(p.committed) != 1 || p.committed[0].ActionID != "act_1" {
@@ -125,7 +125,7 @@ func TestRunTurnCommitsWhenValid(t *testing.T) {
 	if !strings.Contains(req.System, "v: Vasilisa") || !strings.Contains(req.System, "buy!groceries") || !strings.Contains(req.System, "today=2026-09-07") {
 		t.Fatal("system prompt lacks context")
 	}
-	if len(req.Messages) != 1 || req.Messages[0].Text != "Buy milk" {
+	if len(req.Messages) != 1 || req.Messages[0].Text != "Buy milk for Vasilisa" {
 		t.Fatalf("messages: %+v", req.Messages)
 	}
 }
@@ -293,7 +293,7 @@ func TestRunTurnReportsWhereTheTimeWent(t *testing.T) {
 		delay: 30 * time.Millisecond,
 		text:  `{"semantic":{"kind":"buy","operations":[{"objects":[{"text":"milk","language":"en"}]}]},"language":"en"}`,
 	}
-	got, err := newRunner(client, p).RunTurn(context.Background(), turn("Buy milk"))
+	got, err := newRunner(client, p).RunTurn(context.Background(), turn("Buy milk for Vasilisa"))
 	if err != nil {
 		t.Fatal(err)
 	}

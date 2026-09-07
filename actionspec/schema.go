@@ -96,6 +96,8 @@ func CurrentSchema() Schema {
 				Description: "An activity/appointment/event for contacts with one or more slots. Several weekday slots with different times are ONE schedule."},
 			{Kind: KindBirthday, Summary: "Record a contact's birthday", Commits: "contact dob (if year known) + a birthday event in the calendar",
 				Description: "Birthday of a contact on a date."},
+			{Kind: KindClear, Summary: "Remove every item from a list", Commits: "deletion of all items in one Listus list",
+				Description: "Only for an explicit instruction to empty a list (\"clear groceries\"). Name the list in operations[0].listID when the user named one; leave it out for the default shopping list. Never use this to remove a single item."},
 		},
 		Fields: []FieldSpec{
 			{Path: "kind", Type: "string", Importance: ImportanceRequired, Enum: []string{"buy", "schedule", "birthday"}, Infer: InferContext, Description: "Action kind; inferred from populated sections when omitted."},

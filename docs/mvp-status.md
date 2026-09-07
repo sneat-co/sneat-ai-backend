@@ -108,6 +108,37 @@ choice: `glm-4.5-flash` is the z.ai default (`Z_AI_MODELS` overrides).
 Production runs the gateway runner with the platform Anthropic key and the
 z.ai key (`Z_AI_API_KEY` synced by the deploy workflow).
 
+### Deterministic fast path (2026-09-08)
+
+Measured against z.ai with the real production prompt and the message
+`buy milk`, straight to the API (no DB, no Cloud Run):
+
+| model | latency (5 runs) | output tokens |
+|---|---|---|
+| `glm-5.3-flash` | 1.22 / 1.53 / 1.65 / 2.60 / 4.22 s | 47–224 |
+| `glm-4.5-flash` | 10.6 / 11.7 / 12.6 / 16.7 / 27.8 s | 414–508 |
+
+Latency tracks output tokens at roughly 25–40 tok/s, and both models emit a
+`thinking` block: `glm-4.5-flash` writes ~450 tokens of reasoning to conclude
+that "buy milk" means buy milk. `thinking: {"type":"disabled"}` cuts its
+output to 58 tokens but its latency stays erratic (4.7 / 19.3 / 39.6 s), so
+the free tier is queue-bound as well as verbose; `glm-5.3-flash` refuses to
+disable thinking at all.
+
+Hence `chatrunner/gateway/fastpath.go`: two anchored, whole-message patterns
+(`buy <one word>`, `clear groceries`) produce the semantic candidate directly
+and skip both the Space context read and the model call. The candidate still
+goes through create → validate → commit, so the validator, the audit record
+and the deep links are identical; only the guess about what the user meant is
+made differently. The patterns are deliberately narrow — anything with a
+contact, quantity, date, conjunction or second clause goes to the model,
+because a wrong guess here is a wrong commit. An open draft disables the
+shortcut entirely: "buy milk" answering "which list?" means something else.
+
+`ChatUsage` reports where each turn went: `route` (`model` or `fastpath`),
+`contextMS` / `modelMS` / `actionMS` / `durationMS`, `inputTokens`,
+`outputTokens` and `costMicroUSD`.
+
 ## Definition of Done — status
 
 | Item | Status |

@@ -94,6 +94,9 @@ type ListsPort interface {
 	// GetList returns (nil, nil) when the list does not exist yet.
 	GetList(ctx context.Context, userID, spaceID, listID string) (*List, error)
 	AddItems(ctx context.Context, userID, spaceID, listID string, items []ListItemInput) ([]ListItem, error)
+	// DeleteItems removes the named items from the list and returns the ones
+	// actually removed. An empty itemIDs is a no-op, not an error.
+	DeleteItems(ctx context.Context, userID, spaceID, listID string, itemIDs []string) ([]ListItem, error)
 }
 
 // Slot mirrors a Calendarius slot in value form.
@@ -173,6 +176,13 @@ type ChatUsage struct {
 	// ActionMS is everything the model's output triggers: create or patch,
 	// validate, and commit through the domain facades.
 	ActionMS int64 `json:"actionMS,omitempty"`
+	// InputTokens and OutputTokens are what the provider metered for the
+	// completion; both are zero when no model was called.
+	InputTokens  int64 `json:"inputTokens,omitempty"`
+	OutputTokens int64 `json:"outputTokens,omitempty"`
+	// Route is how the turn was answered: "model", or "fastpath" when a
+	// deterministic pattern matched and no model was called at all.
+	Route string `json:"route,omitempty"`
 }
 
 // ChatTurnRequest is one user message a ChatRunner must reply to on behalf

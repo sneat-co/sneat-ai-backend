@@ -71,6 +71,28 @@ func (p *fakePorts) ListLists(context.Context, string, string) ([]ports.ListBrie
 func (p *fakePorts) GetList(_ context.Context, _, _, listID string) (*ports.List, error) {
 	return p.lists[listID], nil
 }
+func (p *fakePorts) DeleteItems(_ context.Context, _, _, listID string, itemIDs []string) ([]ports.ListItem, error) {
+	l := p.lists[listID]
+	if l == nil {
+		return nil, nil
+	}
+	wanted := make(map[string]bool, len(itemIDs))
+	for _, id := range itemIDs {
+		wanted[id] = true
+	}
+	var removed []ports.ListItem
+	kept := l.Items[:0]
+	for _, it := range l.Items {
+		if wanted[it.ID] {
+			removed = append(removed, it)
+			continue
+		}
+		kept = append(kept, it)
+	}
+	l.Items = kept
+	return removed, nil
+}
+
 func (p *fakePorts) AddItems(_ context.Context, _, _, listID string, items []ports.ListItemInput) ([]ports.ListItem, error) {
 	l := p.lists[listID]
 	if l == nil {
@@ -366,8 +388,13 @@ func setupChat(t *testing.T, runner ports.ChatRunner) (facade.ContextWithUser, *
 	}
 	p := newFakePorts()
 	f := New(ports.Ports{Contacts: p, Lists: p, Calendar: p, Now: func() time.Time { return monday }}, runner, "", "http://local/v0/")
+	chatPorts = p
 	return facade.NewContextWithUserID(ctx, userID), f
 }
+
+// chatPorts exposes the fake Listus/Calendarius state setupChat built, so a
+// chat test can assert on what a turn actually changed.
+var chatPorts *fakePorts
 
 func TestSendMessage_NewConversation_PersistsBothMessagesAndReturnsReply(t *testing.T) {
 	runner := &fakeRunner{response: ports.ChatTurnResponse{

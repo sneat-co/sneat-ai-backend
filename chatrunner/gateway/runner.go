@@ -173,11 +173,20 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 	userCtx := facade.NewContextWithUserID(ctx, request.UserID)
 	spaceReq := dto4spaceus.NewSpaceRequest(coretypes.SpaceID(request.SpaceID))
 
+	// History first: it is what tells us whether the user is answering an
+	// open question, and that is the one thing the fast path must know
+	// before it may skip everything else.
+	history, draft := r.loadHistory(userCtx, request)
+	if draft == nil {
+		if candidate := fastPath(request.Text); candidate != nil {
+			return r.runFastPath(userCtx, request, *candidate, started)
+		}
+	}
+
 	sc, err := r.protocol.Context(userCtx, spaceReq)
 	if err != nil {
 		return response, fmt.Errorf("load context: %w", err)
 	}
-	history, draft := r.loadHistory(userCtx, request)
 	contextMS := time.Since(started).Milliseconds()
 
 	prompt := buildPrompt(sc, request, history, draft)
@@ -194,9 +203,12 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 	})
 	response.Usage = ports.ChatUsage{
 		Turns:        1,
+		Route:        RouteModel,
 		CostMicroUSD: completion.CostMicroUSD,
 		ContextMS:    contextMS,
 		ModelMS:      time.Since(modelStarted).Milliseconds(),
+		InputTokens:  completion.Usage.InputTokens,
+		OutputTokens: completion.Usage.OutputTokens,
 	}
 	if err != nil {
 		return response, fmt.Errorf("model call: %w", err)
@@ -228,6 +240,28 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 	default:
 		response.Reply = out.Reply
 	}
+	response.Usage.ActionMS = time.Since(actionStarted).Milliseconds()
+	response.Usage.DurationMS = time.Since(started).Milliseconds()
+	return response, err
+}
+
+// runFastPath answers a turn a deterministic pattern already understood.
+// It skips the Space context read and the model call outright, then runs the
+// candidate through the same create/validate/commit path as a model's, so
+// the validator, the audit record and the deep links are identical -- only
+// the guess about what the user meant was made differently.
+func (r *Runner) runFastPath(ctx facade.ContextWithUser, request ports.ChatTurnRequest, candidate actionspec.Semantic, started time.Time) (ports.ChatTurnResponse, error) {
+	response := ports.ChatTurnResponse{
+		// No provider served this turn; saying otherwise would misattribute
+		// both the cost and the reply.
+		Usage: ports.ChatUsage{Turns: 1, Route: RouteFastPath, ContextMS: time.Since(started).Milliseconds()},
+	}
+	lang := request.Language
+	if lang == "" {
+		lang = detectLanguage(request.Text)
+	}
+	actionStarted := time.Now()
+	err := r.runAction(ctx, request, nil, candidate, lang, &response)
 	response.Usage.ActionMS = time.Since(actionStarted).Milliseconds()
 	response.Usage.DurationMS = time.Since(started).Milliseconds()
 	return response, err

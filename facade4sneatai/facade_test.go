@@ -228,11 +228,11 @@ func TestClientHeldDraftValidateAndCommit(t *testing.T) {
 	if c2.Idempotent || c2.Result.HappeningID != c.Result.HappeningID || len(p.happenings) != 1 || p.happenings[0].Slots[2].Start != "11:00" {
 		t.Fatalf("%+v %+v", c2, p.happenings[0].Slots)
 	}
-	// And not this Saturday → exception
-	sem = actionspec.Merge(sem, actionspec.Semantic{Schedule: &actionspec.Schedule{Exceptions: []actionspec.Exception{{Weekday: "sa", Cancel: true}}}})
+	// This Saturday at 12 (one occurrence only) → per-date adjustment
+	sem = actionspec.Merge(sem, actionspec.Semantic{Schedule: &actionspec.Schedule{Exceptions: []actionspec.Exception{{Weekday: "sa", Time: "12:00"}}}})
 	req.Semantic = &sem
 	c3, err := f.CommitAction(ctx, req)
-	if err != nil || len(p.adjusted) != 1 || !strings.Contains(p.adjusted[0], "2026-09-12/true") {
+	if err != nil || len(p.adjusted) != 1 || !strings.Contains(p.adjusted[0], "2026-09-12/false/12:00") {
 		t.Fatalf("%v %+v", err, p.adjusted)
 	}
 	// same again → idempotent, no second adjustment

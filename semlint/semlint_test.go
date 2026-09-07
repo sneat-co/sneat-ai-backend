@@ -173,11 +173,16 @@ func TestScheduleExceptions(t *testing.T) {
 	s := actionspec.Semantic{Schedule: &actionspec.Schedule{Activity: &actionspec.Text{Text: "basketball"}, Contacts: []actionspec.ContactRef{{Mention: "Vasilisa"}}, Repeats: "weekly",
 		Slots: []actionspec.Slot{{Weekday: "sa", Time: "10:00"}}, Exceptions: []actionspec.Exception{{Weekday: "sa", Cancel: true}, {Weekday: "mo", Time: "11:00"}}}}
 	v := Validate(ctx("en"), s)
-	if v.CanCommit || !hasCode(v, CodeExceptionNoSlot) {
+	if v.CanCommit || !hasCode(v, CodeExceptionNoSlot) || !hasCode(v, CodeUnsupported) {
 		t.Fatalf("%+v", v.Issues)
 	}
 	if v.Semantic.Schedule.Exceptions[0].ResolvedDate != "2026-09-12" {
 		t.Fatal(v.Semantic.Schedule.Exceptions[0])
+	}
+	moved := actionspec.Semantic{Schedule: &actionspec.Schedule{Activity: &actionspec.Text{Text: "basketball"}, Contacts: []actionspec.ContactRef{{Mention: "Vasilisa"}}, Repeats: "weekly",
+		Slots: []actionspec.Slot{{Weekday: "sa", Time: "10:00"}}, Exceptions: []actionspec.Exception{{Weekday: "sa", Time: "11:00"}}}}
+	if v = Validate(ctx("en"), moved); !v.CanCommit || v.Semantic.Schedule.Exceptions[0].Time != "11:00" {
+		t.Fatalf("%+v", v.Issues)
 	}
 }
 

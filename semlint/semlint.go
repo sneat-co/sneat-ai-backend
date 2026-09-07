@@ -45,6 +45,7 @@ const (
 	CodeAnchorUnresolved   = "anchor_unresolved"
 	CodeExceptionNoSlot    = "exception_no_slot"
 	CodeDefaultApplied     = "default_applied"
+	CodeUnsupported        = "unsupported"
 )
 
 // Option is one clarification choice.
@@ -576,6 +577,11 @@ func (l *linter) lintSchedule() string {
 		}
 		if !hasSlot(sc.Slots, ex.Weekday) {
 			l.add(Issue{Code: CodeExceptionNoSlot, Severity: SeverityError, Path: path, Message: l.t("err.exception.slot", i18n4sneatai.Weekday(l.lang, ex.Weekday, "nom")), Priority: 2})
+		}
+		if ex.Cancel {
+			// Calendarius exposes per-date MOVES (adjust_slot) but no per-date
+			// cancellation through its facade yet; see docs/mvp-part-2.md.
+			l.add(Issue{Code: CodeUnsupported, Severity: SeverityError, Path: path + ".cancel", Message: l.t("err.exception.cancel"), Priority: 2})
 		}
 		if ex.Time != "" {
 			if tr, err := temporal.NormalizeTime(ex.Time); err == nil {

@@ -89,6 +89,21 @@ Telegram bot and Sneat.ai share the same calendar contract; then retire the
 duplicated `botservice4calendarius` / `convoservice4calendarius`
 implementations.
 
+### 3b. Cancelling a single occurrence ("And not this Saturday")
+
+**What part 1 does.** Per-date *moves* ("this Saturday at 12") are committed
+through `AdjustSlot`. A `cancel: true` exception is refused by the validator
+with issue code `unsupported` and a bilingual explanation, so the agent tells
+the user instead of pretending.
+
+**Why deferred.** `SlotAdjustment.Cancellation` exists on the Calendarius
+record, but `facade4calendarius.AdjustSlot` only writes `Adjustment`; there is
+no facade or route that records a per-date cancellation.
+
+**What part 2 needs.** A `CancelOccurrence` facade/route (or a `cancel` flag on
+`adjust_slot`) that sets `SlotAdjustment.Cancellation{At, By}`, which
+`Occurrences()` already honours.
+
 ### 4. Birthdays
 
 **What part 1 does.** "Vanya's birthday is Friday" links the contact and

@@ -450,6 +450,10 @@ func (f *Facade) upsertClientDraft(ctx facade.ContextWithUser, sc *spaceCtx, req
 			dbo.Conversation = request.Conversation
 		} else if dbo.IsTerminal() {
 			return validation.NewBadRequestError(dbo4sneatai.ErrActionCancelled)
+		} else if semanticHash(dbo.Semantic) == semanticHash(*request.Semantic) {
+			// Same candidate as already stored (e.g. a retried commit): keep the
+			// resolved semantic and the audit trail untouched.
+			return nil
 		}
 		if request.Utterance != "" {
 			dbo.Utterances = append(dbo.Utterances, dbo4sneatai.Utterance{At: now, Text: request.Utterance, Language: request.Language})

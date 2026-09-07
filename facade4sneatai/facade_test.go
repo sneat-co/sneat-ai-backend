@@ -235,9 +235,13 @@ func TestClientHeldDraftValidateAndCommit(t *testing.T) {
 	if err != nil || len(p.adjusted) != 1 || !strings.Contains(p.adjusted[0], "2026-09-12/false/12:00") {
 		t.Fatalf("%v %+v", err, p.adjusted)
 	}
-	// same again → idempotent, no second adjustment
+	// same again → idempotent, no second adjustment, resolved semantic kept
 	if c4, err := f.CommitAction(ctx, req); err != nil || !c4.Idempotent || len(p.adjusted) != 1 {
 		t.Fatalf("%v %+v", err, c4)
+	}
+	got, _ := f.GetAction(ctx, dto4sneatai.ActionRequest{SpaceRequest: dto4spaceus.NewSpaceRequest(spaceID), ActionID: "act_client01"})
+	if got.Semantic.Schedule.Contacts[0].ContactID != "vasilisa" || got.Semantic.Schedule.Slots[0].ResolvedTime == "" {
+		t.Fatalf("resolved semantic lost on retry: %+v", got.Semantic.Schedule)
 	}
 	_ = c3
 }

@@ -235,8 +235,14 @@ func TestClientHeldDraftValidateAndCommit(t *testing.T) {
 	if err != nil || len(p.adjusted) != 1 || !strings.Contains(p.adjusted[0], "2026-09-12/false/12:00") {
 		t.Fatalf("%v %+v", err, p.adjusted)
 	}
+	// And not this Saturday → cancellation of one occurrence
+	sem = actionspec.Merge(sem, actionspec.Semantic{Schedule: &actionspec.Schedule{Exceptions: []actionspec.Exception{{Weekday: "sa", Cancel: true}}}})
+	req.Semantic = &sem
+	if _, err := f.CommitAction(ctx, req); err != nil || len(p.adjusted) != 2 || !strings.Contains(p.adjusted[1], "2026-09-12/true") {
+		t.Fatalf("%v %+v", err, p.adjusted)
+	}
 	// same again → idempotent, no second adjustment, resolved semantic kept
-	if c4, err := f.CommitAction(ctx, req); err != nil || !c4.Idempotent || len(p.adjusted) != 1 {
+	if c4, err := f.CommitAction(ctx, req); err != nil || !c4.Idempotent || len(p.adjusted) != 2 {
 		t.Fatalf("%v %+v", err, c4)
 	}
 	got, _ := f.GetAction(ctx, dto4sneatai.ActionRequest{SpaceRequest: dto4spaceus.NewSpaceRequest(spaceID), ActionID: "act_client01"})

@@ -1,0 +1,160 @@
+package claudecli
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sneat-co/sneat-ai-backend/ports"
+)
+
+// writeFakeClaude writes script (a bash script body, without the shebang
+// line) to an executable file in t.TempDir() and returns its path. It
+// stands in for a real `claude` binary, exercising the exact stream-json
+// protocol RunTurn parses without any network call or credentials.
+func writeFakeClaude(t *testing.T, script string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fake-claude")
+	content := "#!/usr/bin/env bash\nset -u\n" + script + "\n"
+	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+		t.Fatalf("write fake claude: %v", err)
+	}
+	return path
+}
+
+func TestRunTurn_FirstTurnSessionID_SecondTurnResume(t *testing.T) {
+	stateFile := filepath.Join(t.TempDir(), "state")
+	script := `
+prompt=""
+session=""
+mode=""
+prev=""
+for arg in "$@"; do
+  case "$prev" in
+    -p) prompt="$arg" ;;
+    --session-id) session="$arg"; mode="new" ;;
+    --resume) session="$arg"; mode="resume" ;;
+  esac
+  prev="$arg"
+done
+
+if [ "$mode" = "new" ]; then
+  echo -n "$session" > "` + stateFile + `"
+  result="turn1:$prompt"
+else
+  stored="$(cat "` + stateFile + `" 2>/dev/null || true)"
+  if [ "$stored" != "$session" ]; then
+    echo "session mismatch: stored=$stored got=$session" >&2
+    exit 1
+  fi
+  result="turn2-resumed:$prompt"
+fi
+
+echo "{\"type\":\"result\",\"is_error\":false,\"result\":\"$result\",\"num_turns\":1,\"total_cost_usd\":0.01,\"duration_ms\":42}"
+`
+	bin := writeFakeClaude(t, script)
+	r := New(Options{Binary: bin, WorkDirRoot: t.TempDir(), Timeout: 10 * time.Second})
+
+	req := ports.ChatTurnRequest{UserID: "u1", SpaceID: "fam1", ConversationID: "conv_1", Text: "hello"}
+	resp1, err := r.RunTurn(context.Background(), req)
+	if err != nil {
+		t.Fatalf("turn 1: %v", err)
+	}
+	if resp1.Reply != "turn1:hello" {
+		t.Fatalf("turn 1 reply = %q", resp1.Reply)
+	}
+	if resp1.Usage.Turns != 1 || resp1.Usage.CostMicroUSD != 10000 || resp1.Usage.DurationMS != 42 {
+		t.Fatalf("unexpected usage: %+v", resp1.Usage)
+	}
+
+	req.Text = "again"
+	resp2, err := r.RunTurn(context.Background(), req)
+	if err != nil {
+		t.Fatalf("turn 2: %v", err)
+	}
+	if resp2.Reply != "turn2-resumed:again" {
+		t.Fatalf("turn 2 reply = %q", resp2.Reply)
+	}
+}
+
+func TestRunTurn_CollectsToolCallsActionIDsAndLinks(t *testing.T) {
+	script := `
+echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"sneat action commit --id act_ab12cd34"}}]}}'
+echo '{"type":"result","is_error":false,"result":"Done. See https://sneat.app/space/fam1/list/buy!groceries.","num_turns":2,"total_cost_usd":0.05,"duration_ms":900}'
+`
+	bin := writeFakeClaude(t, script)
+	r := New(Options{Binary: bin, WorkDirRoot: t.TempDir(), Timeout: 10 * time.Second})
+
+	resp, err := r.RunTurn(context.Background(), ports.ChatTurnRequest{ConversationID: "conv_2", Text: "Buy shoes"})
+	if err != nil {
+		t.Fatalf("RunTurn: %v", err)
+	}
+	if len(resp.ToolCalls) != 1 || resp.ToolCalls[0].Name != "Bash" {
+		t.Fatalf("unexpected tool calls: %+v", resp.ToolCalls)
+	}
+	if len(resp.ActionIDs) != 1 || resp.ActionIDs[0] != "act_ab12cd34" {
+		t.Fatalf("unexpected action ids: %+v", resp.ActionIDs)
+	}
+	if len(resp.Links) != 1 || resp.Links[0] != "https://sneat.app/space/fam1/list/buy!groceries" {
+		t.Fatalf("unexpected links: %+v", resp.Links)
+	}
+}
+
+func TestRunTurn_ResultIsError_ReturnsError(t *testing.T) {
+	script := `echo '{"type":"result","is_error":true,"result":"boom"}'`
+	bin := writeFakeClaude(t, script)
+	r := New(Options{Binary: bin, WorkDirRoot: t.TempDir(), Timeout: 10 * time.Second})
+
+	_, err := r.RunTurn(context.Background(), ports.ChatTurnRequest{ConversationID: "conv_3", Text: "x"})
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("expected an error mentioning the result text, got %v", err)
+	}
+}
+
+func TestRunTurn_NonZeroExit_ReturnsError(t *testing.T) {
+	script := `echo "bad thing" >&2; exit 1`
+	bin := writeFakeClaude(t, script)
+	r := New(Options{Binary: bin, WorkDirRoot: t.TempDir(), Timeout: 10 * time.Second})
+
+	_, err := r.RunTurn(context.Background(), ports.ChatTurnRequest{ConversationID: "conv_4", Text: "x"})
+	if err == nil {
+		t.Fatal("expected an error for a non-zero claude exit")
+	}
+}
+
+func TestRunTurn_PassesEnvAndCreatesCLAUDEMd(t *testing.T) {
+	root := t.TempDir()
+	script := `
+echo "TOKEN=$SNEAT_API_TOKEN" >&2
+echo "BASE=$SNEAT_API_BASE_URL" >&2
+echo '{"type":"result","is_error":false,"result":"ok"}'
+`
+	bin := writeFakeClaude(t, script)
+	r := New(Options{Binary: bin, WorkDirRoot: root, Timeout: 10 * time.Second})
+
+	_, err := r.RunTurn(context.Background(), ports.ChatTurnRequest{
+		SpaceID: "fam1", ConversationID: "conv_5", Text: "x",
+		Token: "Bearer dev:u1", APIBaseURL: "http://127.0.0.1:4310/v0/",
+	})
+	if err != nil {
+		t.Fatalf("RunTurn: %v", err)
+	}
+	claudeMD := filepath.Join(root, "sneatai-chat", "conv_5", "CLAUDE.md")
+	content, err := os.ReadFile(claudeMD)
+	if err != nil {
+		t.Fatalf("expected CLAUDE.md to be written: %v", err)
+	}
+	if !strings.Contains(string(content), "fam1") {
+		t.Fatalf("expected CLAUDE.md to name the space id, got %q", content)
+	}
+}
+
+func TestRunner_Name(t *testing.T) {
+	r := New(Options{})
+	if r.Name() != "claude-cli" {
+		t.Fatalf("unexpected name: %q", r.Name())
+	}
+}

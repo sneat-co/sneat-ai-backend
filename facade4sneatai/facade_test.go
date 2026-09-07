@@ -147,7 +147,7 @@ func setup(t *testing.T) (facade.ContextWithUser, *Facade, *fakePorts) {
 		t.Fatal(err)
 	}
 	p := newFakePorts()
-	f := New(ports.Ports{Contacts: p, Lists: p, Calendar: p, Now: func() time.Time { return monday }}, "")
+	f := New(ports.Ports{Contacts: p, Lists: p, Calendar: p, Now: func() time.Time { return monday }}, nil, "", "")
 	return facade.NewContextWithUserID(ctx, userID), f, p
 }
 
@@ -329,5 +329,145 @@ func TestItemTitleKeepsRussianMentions(t *testing.T) {
 	}
 	if got := itemTitle("ru", ru, []actionspec.ContactRef{{Mention: "Vasilisa", Title: "Vasilisa"}}); got != "ботинки для Vasilisa" {
 		t.Fatal(got)
+	}
+}
+
+// fakeRunner is a scripted ports.ChatRunner for facade tests.
+type fakeRunner struct {
+	lastRequest ports.ChatTurnRequest
+	response    ports.ChatTurnResponse
+	err         error
+}
+
+func (r *fakeRunner) RunTurn(_ context.Context, request ports.ChatTurnRequest) (ports.ChatTurnResponse, error) {
+	r.lastRequest = request
+	return r.response, r.err
+}
+
+func setupChat(t *testing.T, runner ports.ChatRunner) (facade.ContextWithUser, *Facade) {
+	t.Helper()
+	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	facade.SetDefaultSneatDBProvider(func(context.Context) (dal.DB, error) { return db, nil })
+	space := dbo4spaceus.NewSpaceEntry(spaceID)
+	space.Data.Type = coretypes.SpaceTypeFamily
+	space.Data.Title = "Test family"
+	space.Data.Status = dbmodels.StatusActive
+	space.Data.CreatedAt, space.Data.CreatedBy = monday, userID
+	space.Data.IncreaseVersion(monday, userID)
+	space.Data.UserIDs = []string{userID}
+	if err := space.Data.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
+		return tx.Insert(ctx, space.Record)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := newFakePorts()
+	f := New(ports.Ports{Contacts: p, Lists: p, Calendar: p, Now: func() time.Time { return monday }}, runner, "", "http://local/v0/")
+	return facade.NewContextWithUserID(ctx, userID), f
+}
+
+func TestSendMessage_NewConversation_PersistsBothMessagesAndReturnsReply(t *testing.T) {
+	runner := &fakeRunner{response: ports.ChatTurnResponse{
+		Reply:     "Added shoes to your list.",
+		ActionIDs: []string{"act_abc12345"},
+		Links:     []string{"https://sneat.app/space/fam1/list/buy!groceries"},
+		Usage:     ports.ChatUsage{Turns: 3, CostMicroUSD: 5000, DurationMS: 1200},
+	}}
+	ctx, f := setupChat(t, runner)
+
+	resp, err := f.SendMessage(ctx, dto4sneatai.ChatSendRequest{SpaceRequest: dto4spaceus.NewSpaceRequest(spaceID), Text: "Buy shoes", Language: "en"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(resp.ConversationID, "conv_") {
+		t.Fatalf("expected generated conversation id, got %q", resp.ConversationID)
+	}
+	if resp.Reply != "Added shoes to your list." {
+		t.Fatalf("unexpected reply: %+v", resp)
+	}
+	if len(resp.ActionIDs) != 1 || resp.ActionIDs[0] != "act_abc12345" {
+		t.Fatalf("unexpected action ids: %+v", resp.ActionIDs)
+	}
+	if len(resp.Links) != 1 {
+		t.Fatalf("unexpected links: %+v", resp.Links)
+	}
+
+	// The runner must have been called with the caller's identity and the
+	// configured API base URL.
+	if runner.lastRequest.UserID != userID || runner.lastRequest.SpaceID != string(spaceID) {
+		t.Fatalf("unexpected turn request: %+v", runner.lastRequest)
+	}
+	if runner.lastRequest.APIBaseURL != "http://local/v0/" {
+		t.Fatalf("expected configured API base URL, got %q", runner.lastRequest.APIBaseURL)
+	}
+	if runner.lastRequest.Text != "Buy shoes" {
+		t.Fatalf("expected the user's text forwarded, got %q", runner.lastRequest.Text)
+	}
+
+	conv, err := f.GetConversation(ctx, dto4sneatai.GetConversationRequest{SpaceRequest: dto4spaceus.NewSpaceRequest(spaceID), ConversationID: resp.ConversationID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(conv.Messages) != 2 {
+		t.Fatalf("expected 2 persisted messages, got %d: %+v", len(conv.Messages), conv.Messages)
+	}
+	if conv.Messages[0].Role != "user" || conv.Messages[0].Text != "Buy shoes" {
+		t.Fatalf("unexpected first message: %+v", conv.Messages[0])
+	}
+	if conv.Messages[1].Role != "assistant" || conv.Messages[1].Text != "Added shoes to your list." {
+		t.Fatalf("unexpected second message: %+v", conv.Messages[1])
+	}
+	if len(conv.Messages[1].ActionIDs) != 1 || len(conv.Messages[1].Links) != 1 {
+		t.Fatalf("expected actionIDs/links carried onto the persisted message: %+v", conv.Messages[1])
+	}
+}
+
+func TestSendMessage_ExistingConversation_Appends(t *testing.T) {
+	runner := &fakeRunner{response: ports.ChatTurnResponse{Reply: "ok"}}
+	ctx, f := setupChat(t, runner)
+
+	first, err := f.SendMessage(ctx, dto4sneatai.ChatSendRequest{SpaceRequest: dto4spaceus.NewSpaceRequest(spaceID), Text: "Hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.response = ports.ChatTurnResponse{Reply: "second reply"}
+	_, err = f.SendMessage(ctx, dto4sneatai.ChatSendRequest{SpaceRequest: dto4spaceus.NewSpaceRequest(spaceID), ConversationID: first.ConversationID, Text: "second message"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv, err := f.GetConversation(ctx, dto4sneatai.GetConversationRequest{SpaceRequest: dto4spaceus.NewSpaceRequest(spaceID), ConversationID: first.ConversationID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(conv.Messages) != 4 {
+		t.Fatalf("expected 4 messages across 2 turns, got %d", len(conv.Messages))
+	}
+}
+
+func TestSendMessage_NoRunner_ReturnsConfigurationError(t *testing.T) {
+	ctx, f := setupChat(t, nil)
+	_, err := f.SendMessage(ctx, dto4sneatai.ChatSendRequest{SpaceRequest: dto4spaceus.NewSpaceRequest(spaceID), Text: "Hello"})
+	if !errors.Is(err, ErrChatRunnerNotConfigured) {
+		t.Fatalf("expected ErrChatRunnerNotConfigured, got %v", err)
+	}
+}
+
+func TestSendMessage_EmptyText_IsRejected(t *testing.T) {
+	ctx, f := setupChat(t, &fakeRunner{})
+	_, err := f.SendMessage(ctx, dto4sneatai.ChatSendRequest{SpaceRequest: dto4spaceus.NewSpaceRequest(spaceID), Text: "  "})
+	if err == nil {
+		t.Fatal("expected a validation error for empty text")
+	}
+}
+
+func TestSendMessage_RunnerError_DoesNotPersistAssistantMessage(t *testing.T) {
+	runner := &fakeRunner{err: fmt.Errorf("boom")}
+	ctx, f := setupChat(t, runner)
+	_, err := f.SendMessage(ctx, dto4sneatai.ChatSendRequest{SpaceRequest: dto4spaceus.NewSpaceRequest(spaceID), Text: "Hello"})
+	if err == nil {
+		t.Fatal("expected the runner's error to propagate")
 	}
 }

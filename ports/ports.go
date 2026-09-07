@@ -146,3 +146,56 @@ type Ports struct {
 	// Now is the clock; defaults to time.Now.
 	Now func() time.Time
 }
+
+// ToolCallSummary is a presentation-safe record of one tool invocation a
+// ChatRunner made while producing a turn's reply (e.g. a `sneat action
+// commit`). It is audit/telemetry only; the runner is responsible for
+// actually performing whatever the tool call did.
+type ToolCallSummary struct {
+	Name    string `json:"name"`
+	Summary string `json:"summary,omitempty"`
+}
+
+// ChatUsage is the accounting a ChatRunner reports for one turn.
+type ChatUsage struct {
+	Turns        int   `json:"turns"`
+	CostMicroUSD int64 `json:"costMicroUSD"`
+	DurationMS   int64 `json:"durationMS"`
+}
+
+// ChatTurnRequest is one user message a ChatRunner must reply to on behalf
+// of a Space member. Token and APIBaseURL let the runner act through the
+// Action Protocol (or any other Sneat API) as the caller, exactly like the
+// `sneat` CLI does.
+type ChatTurnRequest struct {
+	UserID         string
+	SpaceID        string
+	ConversationID string
+	Text           string
+	Language       string
+	// Token is the caller's bearer credential (e.g. "Bearer dev:u1" or a
+	// Firebase ID token), passed through verbatim so the runner can act as
+	// the same user.
+	Token string
+	// APIBaseURL is the Sneat API host the runner should call (e.g.
+	// http://127.0.0.1:4310/v0/ or https://api.sneat.cloud/v0/).
+	APIBaseURL string
+}
+
+// ChatTurnResponse is what a ChatRunner produced for one turn.
+type ChatTurnResponse struct {
+	Reply     string            `json:"reply"`
+	ActionIDs []string          `json:"actionIDs,omitempty"`
+	Links     []string          `json:"links,omitempty"`
+	ToolCalls []ToolCallSummary `json:"toolCalls,omitempty"`
+	Usage     ChatUsage         `json:"usage"`
+}
+
+// ChatRunner runs one AI turn of a chat conversation and returns the
+// assistant's reply. Implementations live in the backend module itself
+// (chatrunner/*) — they are not extension logic, but they are not a domain
+// port either: a runner does not read or mutate Space data directly, it
+// acts through the Action Protocol (or another Sneat API) as the caller.
+type ChatRunner interface {
+	RunTurn(ctx context.Context, request ChatTurnRequest) (ChatTurnResponse, error)
+}

@@ -211,3 +211,65 @@ type QueryResponse struct {
 	Happenings []QueryHappening        `json:"happenings"`
 	Questions  []semlint.Question      `json:"questions,omitempty"`
 }
+
+// ChatSendRequest sends one user message in a chat conversation. When
+// ConversationID is empty, a new conversation is created (ID generated as
+// conv_xxxxxxxx).
+type ChatSendRequest struct {
+	dto4spaceus.SpaceRequest
+	ConversationID string `json:"conversationID,omitempty"`
+	Text           string `json:"text"`
+	Language       string `json:"language,omitempty"`
+}
+
+// Validate returns an error if the request is not valid.
+func (v ChatSendRequest) Validate() error {
+	if err := v.SpaceRequest.Validate(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(v.Text) == "" {
+		return validation.NewErrRequestIsMissingRequiredField("text")
+	}
+	return nil
+}
+
+// ChatSendResponse is the assistant's reply to a ChatSendRequest.
+type ChatSendResponse struct {
+	ConversationID string          `json:"conversationID"`
+	Reply          string          `json:"reply"`
+	ActionIDs      []string        `json:"actionIDs,omitempty"`
+	Links          []string        `json:"links,omitempty"`
+	Usage          ports.ChatUsage `json:"usage"`
+}
+
+// GetConversationRequest addresses one conversation.
+type GetConversationRequest struct {
+	dto4spaceus.SpaceRequest
+	ConversationID string `json:"conversationID"`
+}
+
+// Validate returns an error if the request is not valid.
+func (v GetConversationRequest) Validate() error {
+	if err := v.SpaceRequest.Validate(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(v.ConversationID) == "" {
+		return validation.NewErrRequestIsMissingRequiredField("conversationID")
+	}
+	return nil
+}
+
+// ChatMessage is the presentation-safe view of one conversation message.
+type ChatMessage struct {
+	At        string   `json:"at"`
+	Role      string   `json:"role"`
+	Text      string   `json:"text"`
+	ActionIDs []string `json:"actionIDs,omitempty"`
+	Links     []string `json:"links,omitempty"`
+}
+
+// GetConversationResponse is a chat conversation's full message history.
+type GetConversationResponse struct {
+	ConversationID string        `json:"conversationID"`
+	Messages       []ChatMessage `json:"messages"`
+}

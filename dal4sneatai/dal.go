@@ -7,6 +7,7 @@ import (
 	cryptorand "crypto/rand"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/dal-go/dalgo/dal"
 	dalrecord "github.com/dal-go/record"
@@ -76,6 +77,69 @@ func NewActionID(ctx context.Context, tx dal.ReadwriteTransaction, spaceID coret
 		}
 	}
 	return "", fmt.Errorf("could not generate a unique action ID")
+}
+
+// ConversationEntry is a conversation record with its ID and data.
+type ConversationEntry = dalrecord.DataWithID[string, *dbo4sneatai.ConversationDbo]
+
+// NewConversationKey returns the key of a conversation record.
+func NewConversationKey(spaceID coretypes.SpaceID, conversationID string) *dalrecord.Key {
+	return dbo4spaceus.NewSpaceModuleItemKey(spaceID, const4sneatai.ExtensionID, const4sneatai.ConversationsCollection, conversationID)
+}
+
+// NewConversationEntry returns an empty entry for the given conversation.
+func NewConversationEntry(spaceID coretypes.SpaceID, conversationID string) ConversationEntry {
+	key := NewConversationKey(spaceID, conversationID)
+	return dalrecord.NewDataWithID(conversationID, key, new(dbo4sneatai.ConversationDbo))
+}
+
+// GetConversation loads a conversation record inside a transaction.
+func GetConversation(ctx context.Context, tx dal.ReadSession, spaceID coretypes.SpaceID, conversationID string) (ConversationEntry, error) {
+	entry := NewConversationEntry(spaceID, conversationID)
+	if err := tx.Get(ctx, entry.Record); err != nil {
+		return entry, err
+	}
+	return entry, nil
+}
+
+// GetAndCreateConversation loads a conversation record, creating it (with
+// createdAt/createdBy set) if it does not exist yet. Used by ChatSend, which
+// accepts a client-supplied conversation ID that may or may not already
+// exist.
+func GetAndCreateConversation(ctx context.Context, tx dal.ReadwriteTransaction, spaceID coretypes.SpaceID, conversationID string, now time.Time, userID string) (ConversationEntry, error) {
+	entry, err := GetConversation(ctx, tx, spaceID, conversationID)
+	if err == nil {
+		return entry, nil
+	}
+	if !dalrecord.IsNotFound(err) {
+		return entry, err
+	}
+	entry = NewConversationEntry(spaceID, conversationID)
+	entry.Data.CreatedAt, entry.Data.CreatedBy = now, userID
+	return entry, nil
+}
+
+// NewConversationID generates a fresh conv_xxxxxxxx identifier that does not
+// exist yet.
+func NewConversationID(ctx context.Context, tx dal.ReadwriteTransaction, spaceID coretypes.SpaceID) (string, error) {
+	for attempt := 0; attempt < 10; attempt++ {
+		b := make([]byte, 8)
+		if _, err := cryptorand.Read(b); err != nil {
+			return "", fmt.Errorf("generate conversation ID: %w", err)
+		}
+		for i := range b {
+			b[i] = idAlphabet[int(b[i])%len(idAlphabet)]
+		}
+		id := const4sneatai.ConversationIDPrefix + string(b)
+		exists, err := tx.Exists(ctx, NewConversationKey(spaceID, id))
+		if err != nil {
+			return "", err
+		}
+		if !exists {
+			return id, nil
+		}
+	}
+	return "", fmt.Errorf("could not generate a unique conversation ID")
 }
 
 // QueryCommittedActions returns up to limit committed action records of a Space.

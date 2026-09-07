@@ -37,17 +37,25 @@ import (
 
 // Facade is the Action Protocol service.
 type Facade struct {
-	ports ports.Ports
-	links links.Builder
+	ports          ports.Ports
+	links          links.Builder
+	runner         ports.ChatRunner
+	chatAPIBaseURL string
 }
 
 // New builds a Facade over the given ports. appBaseURL is the UI host used
-// for deep links ("" = https://sneat.app).
-func New(p ports.Ports, appBaseURL string) *Facade {
+// for deep links ("" = https://sneat.app). runner may be nil: chat_send then
+// returns an error ("chat runner not configured") rather than failing to
+// build the facade. chatAPIBaseURL is the Sneat API host handed to the
+// ChatRunner in every ChatTurnRequest (e.g. https://api.sneat.cloud/v0/ in
+// production, or the local server's own URL in dev); it is a fixed,
+// process-wide value because the runner always calls back the same host it
+// was invoked through.
+func New(p ports.Ports, runner ports.ChatRunner, appBaseURL, chatAPIBaseURL string) *Facade {
 	if p.Now == nil {
 		p.Now = time.Now
 	}
-	return &Facade{ports: p, links: links.New(appBaseURL)}
+	return &Facade{ports: p, links: links.New(appBaseURL), runner: runner, chatAPIBaseURL: chatAPIBaseURL}
 }
 
 // ErrCommitInProgress is returned when another commit of the same action is running.
@@ -985,3 +993,162 @@ func (f *Facade) Query(ctx facade.ContextWithUser, request dto4sneatai.QueryRequ
 
 // Schema returns the semantic schema.
 func (f *Facade) Schema(context.Context) actionspec.Schema { return actionspec.CurrentSchema() }
+
+// ErrChatRunnerNotConfigured is returned by SendMessage when the host built
+// this Facade without a ports.ChatRunner.
+var ErrChatRunnerNotConfigured = errors.New("chat runner not configured")
+
+// authTokenCtxKey is the context key SendMessage's caller (the HTTP handler)
+// uses to attach the raw bearer credential so the ChatRunner can act as the
+// same user.
+type authTokenCtxKey struct{}
+
+// WithAuthToken returns a ContextWithUser that also carries the caller's raw
+// bearer credential (e.g. "Bearer dev:u1" or a Firebase ID token), so it can
+// be handed to a ChatRunner. sneat-go-core's apicore has no helper for the
+// raw Authorization header, so api4sneatai reads it off the *http.Request and
+// attaches it here.
+func WithAuthToken(ctx facade.ContextWithUser, token string) facade.ContextWithUser {
+	return authTokenContext{ContextWithUser: ctx, token: token}
+}
+
+// AuthTokenFromContext returns the bearer credential attached by
+// WithAuthToken, or "" if none was attached.
+func AuthTokenFromContext(ctx context.Context) string {
+	if v, ok := ctx.Value(authTokenCtxKey{}).(string); ok {
+		return v
+	}
+	return ""
+}
+
+type authTokenContext struct {
+	facade.ContextWithUser
+	token string
+}
+
+func (c authTokenContext) Value(key any) any {
+	if _, ok := key.(authTokenCtxKey); ok {
+		return c.token
+	}
+	return c.ContextWithUser.Value(key)
+}
+
+// SendMessage persists the user's message, calls the configured ChatRunner
+// outside the transaction, then persists the assistant's reply.
+func (f *Facade) SendMessage(ctx facade.ContextWithUser, request dto4sneatai.ChatSendRequest) (dto4sneatai.ChatSendResponse, error) {
+	var response dto4sneatai.ChatSendResponse
+	if err := request.Validate(); err != nil {
+		return response, err
+	}
+	if f.runner == nil {
+		return response, ErrChatRunnerNotConfigured
+	}
+	userID := ctx.User().GetUserID()
+	now := f.ports.Now()
+
+	// 1. Persist the user's message (create the conversation if needed).
+	conversationID := request.ConversationID
+	err := dal4sneatai.RunSpaceWorker(ctx, request.SpaceRequest, func(ctx facade.ContextWithUser, tx dal.ReadwriteTransaction, params *dal4sneatai.SpaceWorkerParams) error {
+		var entry dal4sneatai.ConversationEntry
+		if conversationID == "" {
+			id, err := dal4sneatai.NewConversationID(ctx, tx, request.SpaceID)
+			if err != nil {
+				return err
+			}
+			conversationID = id
+			entry = dal4sneatai.NewConversationEntry(request.SpaceID, conversationID)
+			entry.Data.CreatedAt, entry.Data.CreatedBy = now, userID
+		} else {
+			var err error
+			entry, err = dal4sneatai.GetAndCreateConversation(ctx, tx, request.SpaceID, conversationID, now, userID)
+			if err != nil {
+				return err
+			}
+		}
+		entry.Data.UpdatedAt = now
+		entry.Data.Messages = append(entry.Data.Messages, dbo4sneatai.Message{At: now, Role: dbo4sneatai.RoleUser, Text: request.Text})
+		if err := entry.Data.Validate(); err != nil {
+			return err
+		}
+		return tx.Set(ctx, entry.Record)
+	})
+	if err != nil {
+		return response, err
+	}
+
+	// 2. Run the AI turn outside the transaction.
+	turnReq := ports.ChatTurnRequest{
+		UserID:         userID,
+		SpaceID:        string(request.SpaceID),
+		ConversationID: conversationID,
+		Text:           request.Text,
+		Language:       request.Language,
+		Token:          AuthTokenFromContext(ctx),
+		APIBaseURL:     f.chatAPIBaseURL,
+	}
+	turn, err := f.runner.RunTurn(ctx, turnReq)
+	if err != nil {
+		return response, err
+	}
+
+	// 3. Persist the assistant's reply.
+	err = dal4sneatai.RunSpaceWorker(ctx, request.SpaceRequest, func(ctx facade.ContextWithUser, tx dal.ReadwriteTransaction, params *dal4sneatai.SpaceWorkerParams) error {
+		entry, err := dal4sneatai.GetConversation(ctx, tx, request.SpaceID, conversationID)
+		if err != nil {
+			return err
+		}
+		replyAt := f.ports.Now()
+		entry.Data.UpdatedAt = replyAt
+		entry.Data.Runner = runnerName(f.runner)
+		entry.Data.LastUsage = &dbo4sneatai.ChatUsageDbo{Turns: turn.Usage.Turns, CostMicroUSD: turn.Usage.CostMicroUSD, DurationMS: turn.Usage.DurationMS}
+		entry.Data.Messages = append(entry.Data.Messages, dbo4sneatai.Message{
+			At: replyAt, Role: dbo4sneatai.RoleAssistant, Text: turn.Reply, ActionIDs: turn.ActionIDs, Links: turn.Links,
+		})
+		return tx.Set(ctx, entry.Record)
+	})
+	if err != nil {
+		return response, err
+	}
+	response = dto4sneatai.ChatSendResponse{
+		ConversationID: conversationID,
+		Reply:          turn.Reply,
+		ActionIDs:      turn.ActionIDs,
+		Links:          turn.Links,
+		Usage:          turn.Usage,
+	}
+	return response, nil
+}
+
+// runnerNamer lets a ChatRunner identify itself for audit (e.g.
+// "claude-cli"). Optional: a runner that does not implement it is recorded
+// as its Go type name.
+type runnerNamer interface{ Name() string }
+
+func runnerName(r ports.ChatRunner) string {
+	if n, ok := r.(runnerNamer); ok {
+		return n.Name()
+	}
+	return fmt.Sprintf("%T", r)
+}
+
+// GetConversation returns a chat conversation's full message history.
+func (f *Facade) GetConversation(ctx facade.ContextWithUser, request dto4sneatai.GetConversationRequest) (dto4sneatai.GetConversationResponse, error) {
+	var response dto4sneatai.GetConversationResponse
+	if err := request.Validate(); err != nil {
+		return response, err
+	}
+	err := dal4sneatai.RunSpaceWorker(ctx, request.SpaceRequest, func(ctx facade.ContextWithUser, tx dal.ReadwriteTransaction, params *dal4sneatai.SpaceWorkerParams) error {
+		entry, err := dal4sneatai.GetConversation(ctx, tx, request.SpaceID, request.ConversationID)
+		if err != nil {
+			return err
+		}
+		response.ConversationID = request.ConversationID
+		for _, m := range entry.Data.Messages {
+			response.Messages = append(response.Messages, dto4sneatai.ChatMessage{
+				At: m.At.Format(time.RFC3339), Role: string(m.Role), Text: m.Text, ActionIDs: m.ActionIDs, Links: m.Links,
+			})
+		}
+		return nil
+	})
+	return response, err
+}

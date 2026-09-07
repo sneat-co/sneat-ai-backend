@@ -142,6 +142,8 @@ func Validate(ctx Context, s actionspec.Semantic) Validation {
 		summary = l.lintSchedule()
 	case actionspec.KindBirthday:
 		summary = l.lintBirthday()
+	case actionspec.KindClear:
+		summary = l.lintClear()
 	default:
 		l.add(Issue{Code: CodeKindUnknown, Severity: SeverityError, Path: "kind", Importance: actionspec.ImportanceRequired, Message: l.t("err.kind"), Priority: 1})
 	}
@@ -373,6 +375,31 @@ func titleMatches(title string, activity *actionspec.Text) bool {
 }
 
 // ---- buy ----
+
+// lintClear validates a request to empty a list. There is nothing to ask
+// for beyond the list itself, which defaults to the shopping list exactly as
+// a buy action's does, so a well-formed clear always commits.
+func (l *linter) lintClear() string {
+	if len(l.s.Operations) == 0 {
+		l.s.Operations = []actionspec.Operation{{}}
+	}
+	if len(l.s.Operations) > 1 {
+		l.add(Issue{Code: CodeUnsupported, Severity: SeverityError, Path: "operations", Importance: actionspec.ImportanceRequired, Message: l.t("err.clear.one"), Priority: 1})
+		return ""
+	}
+	op := &l.s.Operations[0]
+	if len(op.Objects) > 0 {
+		// "clear the milk off the list" is a removal of one item, which this
+		// kind cannot express. Refuse rather than empty the whole list.
+		l.add(Issue{Code: CodeUnsupported, Severity: SeverityError, Path: "operations[0].objects", Importance: actionspec.ImportanceRequired, Message: l.t("err.clear.objects"), Priority: 1})
+		return ""
+	}
+	if op.ListID == "" {
+		op.ListID = DefaultListID
+		l.add(Issue{Code: CodeDefaultApplied, Severity: SeverityInfo, Path: "operations[0].listID", Importance: actionspec.ImportanceOptional, Message: l.t("info.list.default", listTitle(l.ctx.Lists, op.ListID))})
+	}
+	return l.t("summary.clear", listTitle(l.ctx.Lists, op.ListID))
+}
 
 func (l *linter) lintBuy() string {
 	if len(l.s.Operations) == 0 {

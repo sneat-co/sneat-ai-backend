@@ -515,6 +515,42 @@ func (f *Facade) performCommit(ctx facade.ContextWithUser, sc *spaceCtx, dbo *db
 			}
 			appendUnique(&result.Links, link)
 		}
+	case actionspec.KindClear:
+		if f.ports.Lists == nil {
+			return result, errors.New("lists port is not configured")
+		}
+		listID := s.Operations[0].ListID
+		link := f.links.List(sc.info.Type, spaceID, listID)
+		list, err := f.ports.Lists.GetList(ctx, userID, spaceID, listID)
+		if err != nil {
+			return result, fmt.Errorf("read list %s: %w", listID, err)
+		}
+		title := listID
+		var itemIDs []string
+		if list != nil {
+			if list.Title != "" {
+				title = list.Title
+			}
+			for _, it := range list.Items {
+				itemIDs = append(itemIDs, it.ID)
+			}
+		}
+		// A list that is already empty is a successful commit with nothing to
+		// undo, not a failure: the user asked for an end state, and it holds.
+		if len(itemIDs) == 0 {
+			result.Summary = i18n4sneatai.T(lang, "done.clear.already", title)
+			appendUnique(&result.Links, link)
+			break
+		}
+		removed, err := f.ports.Lists.DeleteItems(ctx, userID, spaceID, listID, itemIDs)
+		if err != nil {
+			return result, fmt.Errorf("clear list %s: %w", listID, err)
+		}
+		for _, it := range removed {
+			result.Entities = append(result.Entities, dbo4sneatai.EntityRef{Extension: "listus", Collection: listID, ID: it.ID, Title: it.Title, Op: "deleted", Link: link})
+		}
+		result.Summary = i18n4sneatai.T(lang, "done.clear", title)
+		appendUnique(&result.Links, link)
 	case actionspec.KindSchedule:
 		if f.ports.Calendar == nil {
 			return result, errors.New("calendar port is not configured")

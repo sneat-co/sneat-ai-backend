@@ -26,10 +26,13 @@ const (
 	KindSchedule Kind = "schedule"
 	// KindBirthday records a contact's birthday (Contactus + Calendarius).
 	KindBirthday Kind = "birthday"
+	// KindClear removes every item from a Listus list. Destructive and never
+	// inferred: only an explicit "clear <list>" produces it.
+	KindClear Kind = "clear"
 )
 
 // KnownKinds lists every supported kind, in documentation order.
-var KnownKinds = []Kind{KindBuy, KindSchedule, KindBirthday}
+var KnownKinds = []Kind{KindBuy, KindSchedule, KindBirthday, KindClear}
 
 // IsKnownKind reports whether k is supported.
 func IsKnownKind(k Kind) bool {

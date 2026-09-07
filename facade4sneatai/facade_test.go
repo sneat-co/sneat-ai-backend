@@ -316,3 +316,18 @@ func TestCancelAndContext(t *testing.T) {
 		t.Fatal("non-member must be rejected")
 	}
 }
+
+func TestItemTitleKeepsRussianMentions(t *testing.T) {
+	ru := actionspec.Text{Text: "ботинки", Language: "ru"}
+	got := itemTitle("ru", ru, []actionspec.ContactRef{{Mention: "Алисы", Title: "Alice"}, {Mention: "Василисы", Title: "Vasilisa"}})
+	if got != "ботинки для Алисы и Василисы" {
+		t.Fatal(got)
+	}
+	en := actionspec.Text{Text: "shoes", Language: "en"}
+	if got := itemTitle("en", en, []actionspec.ContactRef{{Mention: "vasilisa", Title: "Vasilisa"}}); got != "shoes for Vasilisa" {
+		t.Fatal(got)
+	}
+	if got := itemTitle("ru", ru, []actionspec.ContactRef{{Mention: "Vasilisa", Title: "Vasilisa"}}); got != "ботинки для Vasilisa" {
+		t.Fatal(got)
+	}
+}

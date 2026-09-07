@@ -121,10 +121,13 @@ that happened was correct, grouping was preserved, no contact was guessed.
 - A production test account (email/password) to run the live suite against
   `api.sneat.cloud` and to let Chatwright/Playwright open the returned
   sneat.app links.
-- Channel-based harness: Claude Code delivers channel notifications only from
-  allowlisted plugins; org admins can allowlist via managed
-  `allowedChannelPlugins`, or `channelsEnabled: true` + the development flag
-  (being retried).
+- Channel-based harness (`claudechannel`): confirmed blocked on this VM.
+  `channelsEnabled` is a managed-scope setting (docs: settings-reference) that
+  `--settings`, user or project settings cannot set, and the development flag
+  skips only the plugin allowlist. Founder action: enable `channelsEnabled`
+  for the org at claude.ai/admin-settings/claude-code (or deploy
+  `/etc/claude-code/managed-settings.json` as root on the VM); the platform
+  code needs no change.
 - The `calendarius` canonical checkout on the VM carries an unrelated,
   half-done staged revert (63 files, 84 commits behind); nothing in this work
   touched it.

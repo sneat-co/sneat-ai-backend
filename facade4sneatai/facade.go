@@ -705,22 +705,37 @@ func itemTitle(lang string, o actionspec.Text, contacts []actionspec.ContactRef)
 	if len(contacts) == 0 {
 		return title
 	}
+	l := lang
+	if o.Language != "" {
+		l = i18n4sneatai.Pick(o.Language, lang, "")
+	}
 	var names []string
 	for _, c := range contacts {
-		if c.Title != "" {
+		// In Russian the user's own mention is already in the right case after
+		// "для" ("для Алисы"), while the resolved display name is nominative
+		// (and often Latin). Keep the mention when it matches the title's script.
+		switch {
+		case l == i18n4sneatai.RU && hasCyrillic(c.Mention):
+			names = append(names, strings.TrimSpace(c.Mention))
+		case c.Title != "":
 			names = append(names, c.Title)
-		} else if c.Mention != "" {
-			names = append(names, c.Mention)
+		case c.Mention != "":
+			names = append(names, strings.TrimSpace(c.Mention))
 		}
 	}
 	if len(names) == 0 {
 		return title
 	}
-	l := lang
-	if o.Language != "" {
-		l = i18n4sneatai.Pick(o.Language, lang, "")
-	}
 	return i18n4sneatai.T(l, "title.for", title, i18n4sneatai.Join(l, names))
+}
+
+func hasCyrillic(s string) bool {
+	for _, r := range s {
+		if r >= 0x0400 && r <= 0x04FF {
+			return true
+		}
+	}
+	return false
 }
 
 func firstNonEmpty(values ...string) string {

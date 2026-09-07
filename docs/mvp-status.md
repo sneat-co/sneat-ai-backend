@@ -41,7 +41,7 @@ User ──► Claude Code (skill: sneat-co/sneat-ai/skills/sneat)
 | `sneat-co/calendarius` | single-occurrence cancellation actually suppresses the occurrence | PR #82 → backend/v0.11.0 |
 | `chatwright/runtime-go` | `claudechannel` (channel MCP, live round trip working) and `claudeprint` (`claude -p --resume`) platforms | PRs #20, #21, #22 → v0.7.0, v0.8.0, v0.9.0 |
 | `sneat-co/sneat-ai-backend` | Chatwright e2e suite (`e2e/`, 13 scenario classes, offline wiring tests in CI) | PR #3 |
-| `sneat-co/sneat-ai-backend` + `sneat-go` + `sneat-ai-website` | sneat.ai/chat: `chat_send`/`conversation`, `ports.ChatRunner`, `claude-cli` runner (local, subscription) and `gateway` runner (production, AI gateway, one model call per turn), `/chat` page | backend PRs #2, #4, #5; sneat-go PRs #1086, #1088; website PR #8 |
+| `sneat-co/sneat-ai-backend` + `sneat-go` + `sneat-ai-website` | sneat.ai/chat: `chat_send`/`conversation`/`chat_options`, `ports.ChatRunner` + `ChatCatalog`, `claude-cli` runner (local, subscription), `gateway` runner (production, AI gateway, one model call per turn, provider-neutral), `multi` runner; provider/model picker in the page | backend PRs #2, #4–#8 (v0.6.2); sneat-go PRs #1086, #1088, #1090–#1092; website PRs #8, #9 |
 
 ## Verification evidence
 
@@ -90,6 +90,23 @@ Before skill PR #5 (no "act" instruction, weaker trigger description) Haiku
 answered 4 of 9 bare statements with "would you like me to…" and never called
 the skill. The protocol itself made no mistakes in either run: every commit
 that happened was correct, grouping was preserved, no contact was guessed.
+
+### Chat providers (2026-09-07 evening, local server, gateway runner)
+
+Five-turn script per model: buy EN with deadline, buy RU, dentist (asks),
+answer (patch + commit), query.
+
+| Provider / model | Result | Latency |
+|---|---|---|
+| z.ai `glm-5.3-flash` (purchased bundle) | 5/5 | 2–3 s per turn |
+| z.ai `glm-4.5-flash` (free tier) | 4/5: the answer turn patched the contact but dropped the time, validator asked again | 8–25 s per turn |
+| Claude Code CLI (Sonnet, local) | earlier runs: purchase with contact → item + link | ~12 s |
+
+Both GLM models returned the bare Semantic object rather than the
+`{"semantic": …}` wrapper; the parser accepts both since v0.6.1. Founder
+choice: `glm-4.5-flash` is the z.ai default (`Z_AI_MODELS` overrides).
+Production runs the gateway runner with the platform Anthropic key and the
+z.ai key (`Z_AI_API_KEY` synced by the deploy workflow).
 
 ## Definition of Done — status
 

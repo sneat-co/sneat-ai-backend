@@ -1,0 +1,934 @@
+// Package facade4sneatai implements the Action Protocol: create a pending
+// action from a semantic candidate, patch it progressively, validate it
+// deterministically, and commit it through the owning extensions' ports.
+//
+// Reads of Space context go through ports (which call the owning facades);
+// action records are persisted with DALgo under the Space's sneatai module.
+package facade4sneatai
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	dalrecord "github.com/dal-go/record"
+	"strings"
+	"time"
+
+	"github.com/dal-go/dalgo/dal"
+	"github.com/sneat-co/sneat-ai-backend/actionspec"
+	"github.com/sneat-co/sneat-ai-backend/dal4sneatai"
+	"github.com/sneat-co/sneat-ai-backend/dbo4sneatai"
+	"github.com/sneat-co/sneat-ai-backend/dto4sneatai"
+	"github.com/sneat-co/sneat-ai-backend/i18n4sneatai"
+	"github.com/sneat-co/sneat-ai-backend/links"
+	"github.com/sneat-co/sneat-ai-backend/ports"
+	"github.com/sneat-co/sneat-ai-backend/resolve"
+	"github.com/sneat-co/sneat-ai-backend/semlint"
+	"github.com/sneat-co/sneat-ai-backend/temporal"
+	"github.com/sneat-co/sneat-core-modules/spaceus/dbo4spaceus"
+	"github.com/sneat-co/sneat-core-modules/spaceus/dto4spaceus"
+	"github.com/sneat-co/sneat-go-core/coretypes"
+	"github.com/sneat-co/sneat-go-core/facade"
+	"github.com/strongo/validation"
+)
+
+// Facade is the Action Protocol service.
+type Facade struct {
+	ports ports.Ports
+	links links.Builder
+}
+
+// New builds a Facade over the given ports. appBaseURL is the UI host used
+// for deep links ("" = https://sneat.app).
+func New(p ports.Ports, appBaseURL string) *Facade {
+	if p.Now == nil {
+		p.Now = time.Now
+	}
+	return &Facade{ports: p, links: links.New(appBaseURL)}
+}
+
+// ErrCommitInProgress is returned when another commit of the same action is running.
+var ErrCommitInProgress = errors.New("commit already in progress")
+
+// ErrNotCommittable is returned when validation does not allow a commit.
+var ErrNotCommittable = errors.New("action cannot be committed: validation requires input")
+
+// spaceCtx is the Space context loaded for validation and commit.
+type spaceCtx struct {
+	space      dbo4spaceus.SpaceEntry
+	info       dto4sneatai.SpaceInfo
+	now        time.Time
+	me         *ports.Contact
+	contacts   []ports.Contact
+	lists      []ports.ListBrief
+	happenings []ports.Happening
+	relations  map[string][]ports.Relation
+}
+
+func (f *Facade) loadSpace(ctx facade.ContextWithUser, spaceID coretypes.SpaceID) (dbo4spaceus.SpaceEntry, error) {
+	var space dbo4spaceus.SpaceEntry
+	err := dal4sneatai.RunSpaceWorker(ctx, dto4spaceus.NewSpaceRequest(spaceID), func(ctx facade.ContextWithUser, tx dal.ReadwriteTransaction, params *dal4sneatai.SpaceWorkerParams) error {
+		if err := params.GetRecords(ctx, tx); err != nil {
+			return err
+		}
+		space = params.Space
+		return nil
+	})
+	return space, err
+}
+
+func (f *Facade) loadContext(ctx facade.ContextWithUser, spaceID coretypes.SpaceID, withLists, withCalendar bool) (*spaceCtx, error) {
+	space, err := f.loadSpace(ctx, spaceID)
+	if err != nil {
+		return nil, err
+	}
+	userID := ctx.User().GetUserID()
+	sc := &spaceCtx{space: space}
+	sc.info = dto4sneatai.SpaceInfo{ID: string(spaceID), Type: string(space.Data.Type), Title: space.Data.Title, Locale: space.Data.PreferredLocale}
+	if space.Data.Timezone != nil {
+		sc.info.Timezone = space.Data.Timezone.Iana
+	}
+	sc.now = f.ports.Now().In(temporal.LoadLocation(sc.info.Timezone))
+	if f.ports.Contacts != nil {
+		if sc.contacts, err = f.ports.Contacts.ListContacts(ctx, userID, string(spaceID)); err != nil {
+			return nil, fmt.Errorf("list contacts: %w", err)
+		}
+		for i := range sc.contacts {
+			if sc.contacts[i].UserID == userID {
+				sc.me = &sc.contacts[i]
+			}
+		}
+		sc.relations = map[string][]ports.Relation{}
+		if sc.me != nil {
+			if rels, err := f.ports.Contacts.RelationsOf(ctx, userID, string(spaceID), sc.me.ID); err == nil {
+				sc.relations[sc.me.ID] = rels
+			}
+		}
+	}
+	if withLists && f.ports.Lists != nil {
+		if sc.lists, err = f.ports.Lists.ListLists(ctx, userID, string(spaceID)); err != nil {
+			return nil, fmt.Errorf("list lists: %w", err)
+		}
+	}
+	if withCalendar && f.ports.Calendar != nil {
+		if sc.happenings, err = f.ports.Calendar.ListHappenings(ctx, userID, string(spaceID)); err != nil {
+			return nil, fmt.Errorf("list happenings: %w", err)
+		}
+	}
+	return sc, nil
+}
+
+func (f *Facade) lintContext(ctx facade.ContextWithUser, sc *spaceCtx, lang string, committedHappeningID string) semlint.Context {
+	userID := ctx.User().GetUserID()
+	meID := ""
+	if sc.me != nil {
+		meID = sc.me.ID
+	}
+	lc := semlint.Context{
+		Now:      sc.now,
+		Language: lang,
+		Space: resolve.Space{Contacts: sc.contacts, MeContactID: meID, RelationsOf: func(id string) []ports.Relation {
+			return sc.relations[id]
+		}},
+		Lists:                sc.lists,
+		Happenings:           sc.happenings,
+		CommittedHappeningID: committedHappeningID,
+	}
+	if f.ports.Lists != nil {
+		cache := map[string][]ports.ListItem{}
+		lc.ListItems = func(listID string) []ports.ListItem {
+			if items, ok := cache[listID]; ok {
+				return items
+			}
+			list, err := f.ports.Lists.GetList(ctx, userID, string(sc.space.ID), listID)
+			var items []ports.ListItem
+			if err == nil && list != nil {
+				items = list.Items
+			}
+			cache[listID] = items
+			return items
+		}
+	}
+	return lc
+}
+
+func pickLanguage(utteranceLang, semanticLang, spaceLocale string) string {
+	return i18n4sneatai.Pick(utteranceLang, semanticLang, spaceLocale)
+}
+
+func semanticLanguage(s actionspec.Semantic) string {
+	for _, op := range s.Operations {
+		for _, o := range op.Objects {
+			if o.Language != "" {
+				return o.Language
+			}
+		}
+	}
+	if s.Schedule != nil && s.Schedule.Activity != nil {
+		return s.Schedule.Activity.Language
+	}
+	return ""
+}
+
+// CreateAction starts a pending action, validates it and stores it.
+func (f *Facade) CreateAction(ctx facade.ContextWithUser, request dto4sneatai.CreateActionRequest) (dto4sneatai.ActionResponse, error) {
+	var response dto4sneatai.ActionResponse
+	if err := request.Validate(); err != nil {
+		return response, err
+	}
+	sc, err := f.loadContext(ctx, request.SpaceID, true, true)
+	if err != nil {
+		return response, err
+	}
+	lang := pickLanguage(request.Language, semanticLanguage(request.Semantic), sc.info.Locale)
+	semantic := actionspec.Merge(actionspec.Semantic{}, request.Semantic)
+	v := semlint.Validate(f.lintContext(ctx, sc, lang, ""), semantic)
+	now := f.ports.Now()
+	err = dal4sneatai.RunSpaceWorker(ctx, request.SpaceRequest, func(ctx facade.ContextWithUser, tx dal.ReadwriteTransaction, params *dal4sneatai.SpaceWorkerParams) error {
+		id, err := dal4sneatai.NewActionID(ctx, tx, request.SpaceID)
+		if err != nil {
+			return err
+		}
+		entry := dal4sneatai.NewActionEntry(request.SpaceID, id)
+		dbo := entry.Data
+		dbo.Status = statusFromValidation(v)
+		dbo.Kind = string(v.Semantic.Kind)
+		dbo.CreatedAt, dbo.UpdatedAt, dbo.CreatedBy = now, now, ctx.User().GetUserID()
+		dbo.Language = lang
+		dbo.Conversation = request.Conversation
+		if request.Utterance != "" {
+			dbo.Utterances = []dbo4sneatai.Utterance{{At: now, Text: request.Utterance, Language: request.Language}}
+		}
+		dbo.Patches = []dbo4sneatai.Patch{{At: now, Semantic: request.Semantic}}
+		dbo.Semantic = v.Semantic
+		dbo.Validation = &v
+		if err := dbo.Validate(); err != nil {
+			return err
+		}
+		if err := tx.Insert(ctx, entry.Record); err != nil {
+			return err
+		}
+		response = toResponse(id, dbo)
+		return nil
+	})
+	return response, err
+}
+
+// PatchAction merges a semantic patch into an action and re-validates it.
+// Patching a committed action prepares an amendment; commit applies it.
+func (f *Facade) PatchAction(ctx facade.ContextWithUser, request dto4sneatai.PatchActionRequest) (dto4sneatai.ActionResponse, error) {
+	var response dto4sneatai.ActionResponse
+	if err := request.Validate(); err != nil {
+		return response, err
+	}
+	sc, err := f.loadContext(ctx, request.SpaceID, true, true)
+	if err != nil {
+		return response, err
+	}
+	now := f.ports.Now()
+	err = dal4sneatai.RunSpaceWorker(ctx, request.SpaceRequest, func(ctx facade.ContextWithUser, tx dal.ReadwriteTransaction, params *dal4sneatai.SpaceWorkerParams) error {
+		entry, err := dal4sneatai.GetAction(ctx, tx, request.SpaceID, request.ActionID)
+		if err != nil {
+			return err
+		}
+		dbo := entry.Data
+		if dbo.IsTerminal() {
+			return validation.NewBadRequestError(dbo4sneatai.ErrActionCancelled)
+		}
+		if dbo.Status == dbo4sneatai.StatusCommitting {
+			return validation.NewBadRequestError(ErrCommitInProgress)
+		}
+		lang := dbo.Language
+		if request.Language != "" {
+			lang = pickLanguage(request.Language, "", sc.info.Locale)
+		}
+		merged := actionspec.Merge(dbo.Semantic, request.Patch)
+		committedHappening := ""
+		if lc := dbo.LastCommit(); lc != nil {
+			committedHappening = lc.HappeningID
+		}
+		v := semlint.Validate(f.lintContext(ctx, sc, lang, committedHappening), merged)
+		if request.Utterance != "" {
+			dbo.Utterances = append(dbo.Utterances, dbo4sneatai.Utterance{At: now, Text: request.Utterance, Language: request.Language})
+		}
+		dbo.Patches = append(dbo.Patches, dbo4sneatai.Patch{At: now, Semantic: request.Patch})
+		dbo.Semantic = v.Semantic
+		dbo.Validation = &v
+		dbo.Language = lang
+		dbo.Kind = string(v.Semantic.Kind)
+		dbo.UpdatedAt = now
+		if dbo.Status != dbo4sneatai.StatusCommitted || !v.CanCommit {
+			dbo.Status = statusFromValidation(v)
+		}
+		if err := dbo.Validate(); err != nil {
+			return err
+		}
+		if err := tx.Set(ctx, entry.Record); err != nil {
+			return err
+		}
+		response = toResponse(request.ActionID, dbo)
+		return nil
+	})
+	return response, err
+}
+
+// GetAction returns an action with its latest validation.
+func (f *Facade) GetAction(ctx facade.ContextWithUser, request dto4sneatai.ActionRequest) (dto4sneatai.ActionResponse, error) {
+	var response dto4sneatai.ActionResponse
+	if err := request.Validate(); err != nil {
+		return response, err
+	}
+	err := dal4sneatai.RunSpaceWorker(ctx, request.SpaceRequest, func(ctx facade.ContextWithUser, tx dal.ReadwriteTransaction, params *dal4sneatai.SpaceWorkerParams) error {
+		entry, err := dal4sneatai.GetAction(ctx, tx, request.SpaceID, request.ActionID)
+		if err != nil {
+			return err
+		}
+		response = toResponse(request.ActionID, entry.Data)
+		return nil
+	})
+	return response, err
+}
+
+// ValidateAction validates either a stored action (ActionID only) or an
+// inline semantic candidate (stateless; nothing is persisted). The stateless
+// form is what the CLI uses while it keeps the draft locally.
+func (f *Facade) ValidateAction(ctx facade.ContextWithUser, request dto4sneatai.ValidateActionRequest) (dto4sneatai.ActionResponse, error) {
+	if err := request.Validate(); err != nil {
+		return dto4sneatai.ActionResponse{}, err
+	}
+	if request.Semantic == nil {
+		return f.PatchAction(ctx, dto4sneatai.PatchActionRequest{ActionRequest: dto4sneatai.ActionRequest{SpaceRequest: request.SpaceRequest, ActionID: request.ActionID}})
+	}
+	sc, err := f.loadContext(ctx, request.SpaceID, true, true)
+	if err != nil {
+		return dto4sneatai.ActionResponse{}, err
+	}
+	lang := pickLanguage(request.Language, semanticLanguage(*request.Semantic), sc.info.Locale)
+	semantic := actionspec.Merge(actionspec.Semantic{}, *request.Semantic)
+	v := semlint.Validate(f.lintContext(ctx, sc, lang, request.CommittedHappeningID), semantic)
+	return dto4sneatai.ActionResponse{ActionID: request.ActionID, Status: statusFromValidation(v), Kind: string(v.Semantic.Kind), Language: lang, Semantic: v.Semantic, Validation: v}, nil
+}
+
+// CancelAction cancels a pending action.
+func (f *Facade) CancelAction(ctx facade.ContextWithUser, request dto4sneatai.ActionRequest) (dto4sneatai.ActionResponse, error) {
+	var response dto4sneatai.ActionResponse
+	if err := request.Validate(); err != nil {
+		return response, err
+	}
+	now := f.ports.Now()
+	err := dal4sneatai.RunSpaceWorker(ctx, request.SpaceRequest, func(ctx facade.ContextWithUser, tx dal.ReadwriteTransaction, params *dal4sneatai.SpaceWorkerParams) error {
+		entry, err := dal4sneatai.GetAction(ctx, tx, request.SpaceID, request.ActionID)
+		if err != nil {
+			return err
+		}
+		if entry.Data.Status == dbo4sneatai.StatusCommitting {
+			return validation.NewBadRequestError(ErrCommitInProgress)
+		}
+		entry.Data.Status = dbo4sneatai.StatusCancelled
+		entry.Data.UpdatedAt = now
+		if err := tx.Set(ctx, entry.Record); err != nil {
+			return err
+		}
+		response = toResponse(request.ActionID, entry.Data)
+		return nil
+	})
+	return response, err
+}
+
+// CommitAction commits a validated action through the domain ports. It is
+// idempotent: committing the same candidate again returns the stored result.
+func (f *Facade) CommitAction(ctx facade.ContextWithUser, request dto4sneatai.CommitActionRequest) (dto4sneatai.CommitActionResponse, error) {
+	var response dto4sneatai.CommitActionResponse
+	if err := request.Validate(); err != nil {
+		return response, err
+	}
+	sc, err := f.loadContext(ctx, request.SpaceID, true, true)
+	if err != nil {
+		return response, err
+	}
+	now := f.ports.Now()
+	if request.Semantic != nil {
+		// Client-held draft: persist it under the client's action ID first so
+		// audit and idempotency work exactly as for server-held drafts. A
+		// repeated commit with the same candidate is answered from the record.
+		if err = f.upsertClientDraft(ctx, sc, request, now); err != nil {
+			return response, err
+		}
+	}
+	var dbo *dbo4sneatai.ActionDbo
+	var entry dal4sneatai.ActionEntry
+	idempotent := false
+	claimedHash := ""
+	// Phase 1: claim the commit.
+	err = dal4sneatai.RunSpaceWorker(ctx, request.SpaceRequest, func(ctx facade.ContextWithUser, tx dal.ReadwriteTransaction, params *dal4sneatai.SpaceWorkerParams) error {
+		var err error
+		if entry, err = dal4sneatai.GetAction(ctx, tx, request.SpaceID, request.ActionID); err != nil {
+			return err
+		}
+		dbo = entry.Data
+		if dbo.IsTerminal() {
+			return validation.NewBadRequestError(dbo4sneatai.ErrActionCancelled)
+		}
+		claimedHash = semanticHash(dbo.Semantic)
+		if lc := dbo.LastCommit(); lc != nil && lc.SemanticHash == claimedHash {
+			idempotent = true
+			return nil
+		}
+		if dbo.Status == dbo4sneatai.StatusCommitting && dbo.CommitAttemptAt != nil && now.Sub(*dbo.CommitAttemptAt) < 2*time.Minute {
+			return validation.NewBadRequestError(ErrCommitInProgress)
+		}
+		dbo.Status = dbo4sneatai.StatusCommitting
+		dbo.CommitAttemptAt = &now
+		dbo.UpdatedAt = now
+		return tx.Set(ctx, entry.Record)
+	})
+	if err != nil {
+		return response, err
+	}
+	if idempotent {
+		lc := dbo.LastCommit()
+		return dto4sneatai.CommitActionResponse{ActionID: request.ActionID, Status: dbo.Status, Result: *lc, Idempotent: true, Reply: lc.Summary}, nil
+	}
+	// Phase 2: validate against fresh context and perform the mutations.
+	prev := dbo.LastCommit()
+	committedHappening := ""
+	if prev != nil {
+		committedHappening = prev.HappeningID
+	}
+	v := semlint.Validate(f.lintContext(ctx, sc, dbo.Language, committedHappening), dbo.Semantic)
+	result, commitErr := f.performCommit(ctx, sc, dbo, v, prev)
+	result.SemanticHash = claimedHash
+	// Phase 3: record the outcome.
+	err = dal4sneatai.RunSpaceWorker(ctx, request.SpaceRequest, func(ctx facade.ContextWithUser, tx dal.ReadwriteTransaction, params *dal4sneatai.SpaceWorkerParams) error {
+		e, err := dal4sneatai.GetAction(ctx, tx, request.SpaceID, request.ActionID)
+		if err != nil {
+			return err
+		}
+		d := e.Data
+		d.Semantic = v.Semantic
+		d.Validation = &v
+		d.CommitAttemptAt = nil
+		d.UpdatedAt = now
+		if commitErr != nil {
+			if prev != nil {
+				d.Status = dbo4sneatai.StatusCommitted
+			} else {
+				d.Status = statusFromValidation(v)
+			}
+		} else {
+			d.Status = dbo4sneatai.StatusCommitted
+			d.Commits = append(d.Commits, result)
+		}
+		return tx.Set(ctx, e.Record)
+	})
+	if commitErr != nil {
+		return response, commitErr
+	}
+	if err != nil {
+		return response, err
+	}
+	return dto4sneatai.CommitActionResponse{ActionID: request.ActionID, Status: dbo4sneatai.StatusCommitted, Result: result, Reply: result.Summary}, nil
+}
+
+// upsertClientDraft stores (or merges into) the record of a client-held draft.
+func (f *Facade) upsertClientDraft(ctx facade.ContextWithUser, sc *spaceCtx, request dto4sneatai.CommitActionRequest, now time.Time) error {
+	return dal4sneatai.RunSpaceWorker(ctx, request.SpaceRequest, func(ctx facade.ContextWithUser, tx dal.ReadwriteTransaction, params *dal4sneatai.SpaceWorkerParams) error {
+		entry, err := dal4sneatai.GetAction(ctx, tx, request.SpaceID, request.ActionID)
+		exists := err == nil
+		if err != nil && !dalrecord.IsNotFound(err) {
+			return err
+		}
+		dbo := entry.Data
+		lang := pickLanguage(request.Language, semanticLanguage(*request.Semantic), sc.info.Locale)
+		if !exists {
+			dbo.Status = dbo4sneatai.StatusDraft
+			dbo.CreatedAt, dbo.CreatedBy = now, ctx.User().GetUserID()
+			dbo.Language = lang
+			dbo.Conversation = request.Conversation
+		} else if dbo.IsTerminal() {
+			return validation.NewBadRequestError(dbo4sneatai.ErrActionCancelled)
+		}
+		if request.Utterance != "" {
+			dbo.Utterances = append(dbo.Utterances, dbo4sneatai.Utterance{At: now, Text: request.Utterance, Language: request.Language})
+		}
+		dbo.Patches = append(dbo.Patches, dbo4sneatai.Patch{At: now, Semantic: *request.Semantic})
+		dbo.Semantic = actionspec.Merge(actionspec.Semantic{}, *request.Semantic)
+		dbo.Kind = string(dbo.Semantic.Kind)
+		dbo.UpdatedAt = now
+		if err := dbo.Validate(); err != nil {
+			return err
+		}
+		if exists {
+			return tx.Set(ctx, entry.Record)
+		}
+		return tx.Insert(ctx, entry.Record)
+	})
+}
+
+func (f *Facade) performCommit(ctx facade.ContextWithUser, sc *spaceCtx, dbo *dbo4sneatai.ActionDbo, v semlint.Validation, prev *dbo4sneatai.CommitResult) (dbo4sneatai.CommitResult, error) {
+	if !v.CanCommit {
+		return dbo4sneatai.CommitResult{}, validation.NewBadRequestError(fmt.Errorf("%w: %s", ErrNotCommittable, firstQuestion(v)))
+	}
+	userID := ctx.User().GetUserID()
+	spaceID := string(sc.space.ID)
+	lang := dbo.Language
+	result := dbo4sneatai.CommitResult{At: f.ports.Now(), Summary: v.Summary}
+	s := v.Semantic
+	switch s.Kind {
+	case actionspec.KindBuy:
+		if f.ports.Lists == nil {
+			return result, errors.New("lists port is not configured")
+		}
+		for _, op := range s.Operations {
+			var inputs []ports.ListItemInput
+			for _, o := range op.Objects {
+				inputs = append(inputs, ports.ListItemInput{Title: itemTitle(lang, o, op.Contacts), Quantity: o.Quantity, Unit: o.Unit})
+			}
+			items, err := f.ports.Lists.AddItems(ctx, userID, spaceID, op.ListID, inputs)
+			if err != nil {
+				return result, fmt.Errorf("add items to %s: %w", op.ListID, err)
+			}
+			link := f.links.List(sc.info.Type, spaceID, op.ListID)
+			for _, it := range items {
+				result.Entities = append(result.Entities, dbo4sneatai.EntityRef{Extension: "listus", Collection: op.ListID, ID: it.ID, Title: it.Title, Op: "created", Link: link})
+			}
+			appendUnique(&result.Links, link)
+		}
+	case actionspec.KindSchedule:
+		if f.ports.Calendar == nil {
+			return result, errors.New("calendar port is not configured")
+		}
+		if prev != nil && prev.HappeningID != "" {
+			return f.amendSchedule(ctx, sc, lang, s, prev, result)
+		}
+		input := happeningInput(lang, s, sc.info.Timezone)
+		id, err := f.ports.Calendar.CreateHappening(ctx, userID, spaceID, input)
+		if err != nil {
+			return result, fmt.Errorf("create happening: %w", err)
+		}
+		result.HappeningID = id
+		link := f.links.Happening(sc.info.Type, spaceID, id)
+		result.Entities = append(result.Entities, dbo4sneatai.EntityRef{Extension: "calendarius", Collection: "happenings", ID: id, Title: input.Title, Op: "created", Link: link})
+		result.Links = []string{link}
+		for _, ex := range s.Schedule.Exceptions {
+			if err := f.ports.Calendar.AdjustOccurrence(ctx, userID, spaceID, id, ex.Weekday, ex.ResolvedDate, ex.Cancel, ex.Time); err != nil {
+				return result, fmt.Errorf("apply exception %s: %w", ex.ResolvedDate, err)
+			}
+		}
+	case actionspec.KindBirthday:
+		if f.ports.Calendar == nil || f.ports.Contacts == nil {
+			return result, errors.New("calendar/contacts ports are not configured")
+		}
+		b := s.Birthday
+		name := b.Contact.Title
+		if b.Year != 0 {
+			d, _ := temporal.ParseDate(b.Date.Resolved)
+			dob := fmt.Sprintf("%04d-%02d-%02d", b.Year, int(d.Month()), d.Day())
+			if err := f.ports.Contacts.SetDateOfBirth(ctx, userID, spaceID, b.Contact.ContactID, dob); err != nil {
+				return result, fmt.Errorf("set date of birth: %w", err)
+			}
+			result.Entities = append(result.Entities, dbo4sneatai.EntityRef{Extension: "contactus", Collection: "contacts", ID: b.Contact.ContactID, Title: name, Op: "updated", Link: f.links.Contact(sc.info.Type, spaceID, b.Contact.ContactID)})
+		} else {
+			result.Entities = append(result.Entities, dbo4sneatai.EntityRef{Extension: "contactus", Collection: "contacts", ID: b.Contact.ContactID, Title: name, Op: "linked", Link: f.links.Contact(sc.info.Type, spaceID, b.Contact.ContactID)})
+		}
+		title := i18n4sneatai.T(lang, "title.birthday", name)
+		if prev != nil && prev.HappeningID != "" {
+			// amend date/title of the existing birthday event
+			if err := f.ports.Calendar.UpdateSlot(ctx, userID, spaceID, prev.HappeningID, ports.Slot{ID: "day", Repeats: "once", Date: b.Date.Resolved, Start: "00:00", End: "23:59"}); err != nil {
+				return result, err
+			}
+			result.HappeningID = prev.HappeningID
+		} else {
+			id, err := f.ports.Calendar.CreateHappening(ctx, userID, spaceID, ports.HappeningInput{Type: "single", Kind: "event", Title: title,
+				Slots: []ports.Slot{{ID: "day", Repeats: "once", Date: b.Date.Resolved, Start: "00:00", End: "23:59"}}, ContactIDs: []string{b.Contact.ContactID}, TimeZone: sc.info.Timezone})
+			if err != nil {
+				return result, fmt.Errorf("create birthday event: %w", err)
+			}
+			result.HappeningID = id
+		}
+		link := f.links.Happening(sc.info.Type, spaceID, result.HappeningID)
+		result.Entities = append(result.Entities, dbo4sneatai.EntityRef{Extension: "calendarius", Collection: "happenings", ID: result.HappeningID, Title: title, Op: "created", Link: link})
+		appendUnique(&result.Links, link)
+		appendUnique(&result.Links, f.links.Contact(sc.info.Type, spaceID, b.Contact.ContactID))
+	default:
+		return result, fmt.Errorf("unsupported kind %q", s.Kind)
+	}
+	return result, nil
+}
+
+// amendSchedule applies the difference between the committed schedule and the
+// current one to the existing happening: changed/new slots are updated, new
+// exceptions are applied as per-date adjustments.
+func (f *Facade) amendSchedule(ctx facade.ContextWithUser, sc *spaceCtx, lang string, s actionspec.Semantic, prev *dbo4sneatai.CommitResult, result dbo4sneatai.CommitResult) (dbo4sneatai.CommitResult, error) {
+	userID := ctx.User().GetUserID()
+	spaceID := string(sc.space.ID)
+	result.HappeningID = prev.HappeningID
+	link := f.links.Happening(sc.info.Type, spaceID, prev.HappeningID)
+	result.Links = []string{link}
+	var existing *ports.Happening
+	for i := range sc.happenings {
+		if sc.happenings[i].ID == prev.HappeningID {
+			existing = &sc.happenings[i]
+		}
+	}
+	var changes []string
+	for _, sl := range s.Schedule.Slots {
+		ps := portSlot(sl, sc.info.Timezone)
+		if existing != nil {
+			same := false
+			for _, es := range existing.Slots {
+				if es.ID == ps.ID && es.Start == ps.Start && es.Repeats == ps.Repeats {
+					same = true
+				}
+			}
+			if same {
+				continue
+			}
+		}
+		if err := f.ports.Calendar.UpdateSlot(ctx, userID, spaceID, prev.HappeningID, ps); err != nil {
+			return result, fmt.Errorf("update slot %s: %w", ps.ID, err)
+		}
+		changes = append(changes, i18n4sneatai.T(lang, "summary.amend.slot", i18n4sneatai.Weekday(lang, sl.Weekday, "nom"), ps.Start))
+	}
+	applied := map[string]bool{}
+	for _, e := range prev.Entities {
+		if e.Op == "adjusted" {
+			applied[e.ID] = true
+		}
+	}
+	for _, ex := range s.Schedule.Exceptions {
+		key := ex.ResolvedDate + "/" + ex.Weekday
+		if applied[key] {
+			continue
+		}
+		if err := f.ports.Calendar.AdjustOccurrence(ctx, userID, spaceID, prev.HappeningID, ex.Weekday, ex.ResolvedDate, ex.Cancel, ex.Time); err != nil {
+			return result, fmt.Errorf("adjust %s: %w", ex.ResolvedDate, err)
+		}
+		result.Entities = append(result.Entities, dbo4sneatai.EntityRef{Extension: "calendarius", Collection: "adjustments", ID: key, Op: "adjusted", Link: link})
+		if ex.Cancel {
+			changes = append(changes, i18n4sneatai.T(lang, "summary.amend.cancel", i18n4sneatai.Weekday(lang, ex.Weekday, "nom"), ex.ResolvedDate))
+		} else {
+			changes = append(changes, i18n4sneatai.T(lang, "summary.amend.move", i18n4sneatai.Weekday(lang, ex.Weekday, "nom"), ex.ResolvedDate, ex.Time))
+		}
+	}
+	// carry forward previously applied adjustments so they are not re-applied
+	for _, e := range prev.Entities {
+		if e.Op == "adjusted" {
+			result.Entities = append(result.Entities, e)
+		}
+	}
+	result.Entities = append(result.Entities, dbo4sneatai.EntityRef{Extension: "calendarius", Collection: "happenings", ID: prev.HappeningID, Op: "updated", Link: link})
+	if len(changes) > 0 {
+		result.Summary = strings.Join(changes, "; ")
+	}
+	return result, nil
+}
+
+func portSlot(sl actionspec.Slot, tz string) ports.Slot {
+	ps := ports.Slot{ID: sl.Key(), Repeats: sl.Repeats, Start: sl.ResolvedTime, DurationMinutes: sl.DurationMinutes}
+	if ps.Repeats == "" {
+		ps.Repeats = actionspec.RepeatOnce
+	}
+	if ps.Start == "" {
+		ps.Start = sl.Time
+	}
+	ps.End = temporal.AddMinutes(ps.Start, sl.DurationMinutes)
+	if ps.Repeats == actionspec.RepeatWeekly {
+		ps.Weekdays = []string{sl.Weekday}
+	} else {
+		ps.Date = sl.ResolvedDate
+	}
+	_ = tz
+	return ps
+}
+
+func happeningInput(lang string, s actionspec.Semantic, tz string) ports.HappeningInput {
+	sc := s.Schedule
+	in := ports.HappeningInput{Kind: string(sc.Kind), Title: capitalize(sc.Activity.Text), TimeZone: tz, Type: "single"}
+	if sc.Provider != nil && sc.Provider.Text != "" && !strings.EqualFold(sc.Provider.Text, sc.Activity.Text) {
+		in.Title = capitalize(sc.Activity.Text) + " (" + sc.Provider.Text + ")"
+	}
+	for _, sl := range sc.Slots {
+		ps := portSlot(sl, tz)
+		if ps.Repeats == actionspec.RepeatWeekly {
+			in.Type = "recurring"
+		}
+		in.Slots = append(in.Slots, ps)
+	}
+	for _, c := range sc.Contacts {
+		if c.ContactID != "" {
+			in.ContactIDs = append(in.ContactIDs, c.ContactID)
+		}
+	}
+	_ = lang
+	return in
+}
+
+// itemTitle renders a shopping item title. Part 1 of the MVP has no contact
+// link on Listus items, so the contacts are rendered into the title in the
+// utterance language ("shoes for Vasilisa" / "ботинки для Василисы"); see
+// docs/mvp-part-2.md for the linkage-based replacement.
+func itemTitle(lang string, o actionspec.Text, contacts []actionspec.ContactRef) string {
+	title := strings.TrimSpace(o.Text)
+	if len(contacts) == 0 {
+		return title
+	}
+	var names []string
+	for _, c := range contacts {
+		if c.Title != "" {
+			names = append(names, c.Title)
+		} else if c.Mention != "" {
+			names = append(names, c.Mention)
+		}
+	}
+	if len(names) == 0 {
+		return title
+	}
+	l := lang
+	if o.Language != "" {
+		l = i18n4sneatai.Pick(o.Language, lang, "")
+	}
+	return i18n4sneatai.T(l, "title.for", title, i18n4sneatai.Join(l, names))
+}
+
+func capitalize(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	r := []rune(s)
+	return strings.ToUpper(string(r[0])) + string(r[1:])
+}
+
+func firstQuestion(v semlint.Validation) string {
+	if len(v.Questions) > 0 {
+		return v.Questions[0].Text
+	}
+	for _, i := range v.Issues {
+		if i.Severity == semlint.SeverityError || i.Severity == semlint.SeverityAsk {
+			return i.Message
+		}
+	}
+	return string(v.Status)
+}
+
+func semanticHash(s actionspec.Semantic) string {
+	// resolved values depend on "now"; hash the agent-facing structure only
+	data, _ := json.Marshal(actionspec.Canonical(s))
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:8])
+}
+
+func statusFromValidation(v semlint.Validation) dbo4sneatai.Status {
+	switch v.Status {
+	case semlint.StatusValidated:
+		return dbo4sneatai.StatusValidated
+	case semlint.StatusNeedsInput:
+		return dbo4sneatai.StatusNeedsInput
+	}
+	return dbo4sneatai.StatusDraft
+}
+
+func toResponse(id string, dbo *dbo4sneatai.ActionDbo) dto4sneatai.ActionResponse {
+	r := dto4sneatai.ActionResponse{ActionID: id, Status: dbo.Status, Kind: dbo.Kind, Language: dbo.Language, Semantic: dbo.Semantic, Committed: dbo.LastCommit()}
+	if dbo.Validation != nil {
+		r.Validation = *dbo.Validation
+	}
+	return r
+}
+
+func appendUnique(list *[]string, s string) {
+	for _, v := range *list {
+		if v == s {
+			return
+		}
+	}
+	*list = append(*list, s)
+}
+
+// Context returns the Space snapshot an agent may read before acting.
+func (f *Facade) Context(ctx facade.ContextWithUser, request dto4spaceus.SpaceRequest) (dto4sneatai.ContextResponse, error) {
+	if err := request.Validate(); err != nil {
+		return dto4sneatai.ContextResponse{}, err
+	}
+	sc, err := f.loadContext(ctx, request.SpaceID, true, true)
+	if err != nil {
+		return dto4sneatai.ContextResponse{}, err
+	}
+	langs := []string{"en"}
+	if strings.HasPrefix(strings.ToLower(sc.info.Locale), "ru") {
+		langs = []string{"ru", "en"}
+	}
+	return dto4sneatai.ContextResponse{
+		Space: sc.info, Me: sc.me, Contacts: sc.contacts, Lists: sc.lists, Happenings: sc.happenings,
+		Now: sc.now.Format(time.RFC3339), Today: temporal.Date(sc.now), Weekday: temporal.WeekdayCode(sc.now.Weekday()),
+		Languages: langs, Schema: actionspec.SchemaVersion,
+	}, nil
+}
+
+// Query answers "what do I need to buy for X / before Y" style questions from
+// list items and action records.
+func (f *Facade) Query(ctx facade.ContextWithUser, request dto4sneatai.QueryRequest) (dto4sneatai.QueryResponse, error) {
+	var response dto4sneatai.QueryResponse
+	if err := request.Validate(); err != nil {
+		return response, err
+	}
+	sc, err := f.loadContext(ctx, request.SpaceID, true, true)
+	if err != nil {
+		return response, err
+	}
+	lang := i18n4sneatai.Pick("", "", sc.info.Locale)
+	lc := f.lintContext(ctx, sc, lang, "")
+	// Resolve filters through the same linter machinery.
+	probe := actionspec.Semantic{Kind: actionspec.KindBuy, Operations: []actionspec.Operation{{Objects: []actionspec.Text{{Text: "?"}}, Contacts: request.Contacts, Deadline: request.Before}}}
+	pv := semlint.Validate(lc, probe)
+	response.Contacts = pv.Semantic.Operations[0].Contacts
+	if pv.Semantic.Operations[0].Deadline != nil {
+		response.Before = pv.Semantic.Operations[0].Deadline.Resolved
+	}
+	for _, q := range pv.Questions {
+		if q.Blocking {
+			response.Questions = append(response.Questions, q)
+		}
+	}
+	if len(response.Questions) > 0 {
+		return response, nil
+	}
+	userID := ctx.User().GetUserID()
+	spaceID := string(request.SpaceID)
+	// Index committed actions by created item ID for contacts/deadline annotations.
+	type itemMeta struct {
+		contacts []string
+		deadline string
+		actionID string
+	}
+	meta := map[string]itemMeta{}
+	_ = dal4sneatai.RunSpaceWorker(ctx, request.SpaceRequest, func(ctx facade.ContextWithUser, tx dal.ReadwriteTransaction, params *dal4sneatai.SpaceWorkerParams) error {
+		records, err := dal4sneatai.QueryCommittedActions(ctx, tx, request.SpaceID, 200)
+		if err != nil {
+			return nil // annotations are best-effort
+		}
+		for _, rec := range records {
+			a, ok := rec.Data().(*dbo4sneatai.ActionDbo)
+			if !ok || a.Kind != string(actionspec.KindBuy) {
+				continue
+			}
+			lc := a.LastCommit()
+			if lc == nil {
+				continue
+			}
+			actionID, _ := rec.Key().ID.(string)
+			for _, op := range a.Semantic.Operations {
+				var cs []string
+				for _, c := range op.Contacts {
+					if c.ContactID != "" {
+						cs = append(cs, c.ContactID)
+					}
+				}
+				dl := ""
+				if op.Deadline != nil {
+					dl = op.Deadline.Resolved
+				}
+				for _, e := range lc.Entities {
+					if e.Extension == "listus" && e.Collection == op.ListID {
+						meta[e.ID] = itemMeta{contacts: cs, deadline: dl, actionID: actionID}
+					}
+				}
+			}
+		}
+		return nil
+	})
+	wantContacts := map[string]string{}
+	for _, c := range response.Contacts {
+		if c.ContactID != "" {
+			wantContacts[c.ContactID] = c.Title
+		}
+	}
+	listIDs := []string{}
+	if request.ListID != "" {
+		listIDs = append(listIDs, request.ListID)
+	} else {
+		for _, lb := range sc.lists {
+			if lb.Type == "buy" || lb.Type == "do" {
+				listIDs = append(listIDs, lb.ID)
+			}
+		}
+		if len(listIDs) == 0 {
+			listIDs = append(listIDs, semlint.DefaultListID)
+		}
+	}
+	response.Items = []dto4sneatai.QueryItem{}
+	for _, listID := range listIDs {
+		list, err := f.ports.Lists.GetList(ctx, userID, spaceID, listID)
+		if err != nil || list == nil {
+			continue
+		}
+		link := f.links.List(sc.info.Type, spaceID, listID)
+		for _, it := range list.Items {
+			if it.Done {
+				continue
+			}
+			m := meta[it.ID]
+			if len(wantContacts) > 0 {
+				match := false
+				for _, cid := range m.contacts {
+					if _, ok := wantContacts[cid]; ok {
+						match = true
+					}
+				}
+				for _, name := range wantContacts {
+					if name != "" && strings.Contains(resolve.Normalize(it.Title), resolve.Normalize(name)) {
+						match = true
+					}
+				}
+				if !match {
+					continue
+				}
+			}
+			if response.Before != "" && (m.deadline == "" || m.deadline > response.Before) {
+				continue
+			}
+			response.Items = append(response.Items, dto4sneatai.QueryItem{ListID: listID, Item: it, Contacts: m.contacts, Deadline: m.deadline, ActionID: m.actionID, Link: link})
+		}
+	}
+	response.Happenings = []dto4sneatai.QueryHappening{}
+	for _, h := range sc.happenings {
+		if len(wantContacts) > 0 {
+			match := false
+			for _, cid := range h.ContactIDs {
+				if _, ok := wantContacts[cid]; ok {
+					match = true
+				}
+			}
+			if !match {
+				continue
+			}
+		}
+		next := ""
+		for _, sl := range h.Slots {
+			var t time.Time
+			var ok bool
+			if sl.Date != "" {
+				if pt, err := temporal.ParseDate(sl.Date); err == nil && !pt.Before(sc.now.Truncate(24*time.Hour)) {
+					t, ok = pt, true
+				}
+			} else {
+				t, ok = temporal.NextOccurrence(sc.now, sl.Weekdays)
+			}
+			if ok && (next == "" || temporal.Date(t) < next) {
+				next = temporal.Date(t)
+			}
+		}
+		if next == "" || (response.Before != "" && next > response.Before) {
+			continue
+		}
+		response.Happenings = append(response.Happenings, dto4sneatai.QueryHappening{Happening: h, Next: next, Link: f.links.Happening(sc.info.Type, spaceID, h.ID)})
+	}
+	return response, nil
+}
+
+// Schema returns the semantic schema.
+func (f *Facade) Schema(context.Context) actionspec.Schema { return actionspec.CurrentSchema() }

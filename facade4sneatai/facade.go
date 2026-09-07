@@ -616,7 +616,9 @@ func (f *Facade) amendSchedule(ctx facade.ContextWithUser, sc *spaceCtx, lang st
 		}
 	}
 	for _, ex := range s.Schedule.Exceptions {
-		key := ex.ResolvedDate + "/" + ex.Weekday
+		// The key carries the effect, so "move Saturday to 12" followed by
+		// "and not this Saturday" applies both in turn.
+		key := fmt.Sprintf("%s/%s/cancel=%v/time=%s", ex.ResolvedDate, ex.Weekday, ex.Cancel, ex.Time)
 		if applied[key] {
 			continue
 		}

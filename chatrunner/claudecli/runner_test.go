@@ -158,3 +158,23 @@ func TestRunner_Name(t *testing.T) {
 		t.Fatalf("unexpected name: %q", r.Name())
 	}
 }
+
+func TestSanitizedEnvironStripsBearerScheme(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"Bearer dev:u1", "dev:u1"},
+		{"bearer abc", "abc"},
+		{"dev:u1", "dev:u1"},
+		{"", ""},
+	} {
+		env := sanitizedEnviron(t.TempDir(), ports.ChatTurnRequest{Token: tc.in, APIBaseURL: "http://127.0.0.1:1/v0/"})
+		var got string
+		for _, kv := range env {
+			if strings.HasPrefix(kv, "SNEAT_API_TOKEN=") {
+				got = strings.TrimPrefix(kv, "SNEAT_API_TOKEN=")
+			}
+		}
+		if got != tc.want {
+			t.Errorf("token %q: got %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

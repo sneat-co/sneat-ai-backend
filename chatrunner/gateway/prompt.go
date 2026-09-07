@@ -224,8 +224,10 @@ func doneText(lang string) string {
 	return "Done."
 }
 
-// renderQuery formats a query result as a short list.
-func renderQuery(result dto4sneatai.QueryResponse, lang string) string {
+// renderQuery formats a query result as a short list. names maps contact
+// ids to display names; the "(for …)" suffix is skipped when the item title
+// already names the contact.
+func renderQuery(result dto4sneatai.QueryResponse, lang string, names map[string]string) string {
 	ru := lang == "ru"
 	if len(result.Items) == 0 && len(result.Happenings) == 0 {
 		if len(result.Questions) > 0 {
@@ -245,11 +247,11 @@ func renderQuery(result dto4sneatai.QueryResponse, lang string) string {
 		}
 		for _, item := range result.Items {
 			line := "- " + item.Item.Title
-			if len(item.Contacts) > 0 {
+			if who := displayNames(item.Contacts, names, item.Item.Title); len(who) > 0 {
 				if ru {
-					line += " (для " + strings.Join(item.Contacts, ", ") + ")"
+					line += " (для " + strings.Join(who, ", ") + ")"
 				} else {
-					line += " (for " + strings.Join(item.Contacts, ", ") + ")"
+					line += " (for " + strings.Join(who, ", ") + ")"
 				}
 			}
 			if item.Deadline != "" {
@@ -284,6 +286,24 @@ func renderQuery(result dto4sneatai.QueryResponse, lang string) string {
 		}
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// displayNames resolves contact ids to names, dropping those the title
+// already mentions.
+func displayNames(ids []string, names map[string]string, title string) []string {
+	var out []string
+	lower := strings.ToLower(title)
+	for _, id := range ids {
+		name := names[id]
+		if name == "" {
+			name = id
+		}
+		if strings.Contains(lower, strings.ToLower(name)) {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
 }
 
 // detectLanguage is a fallback when the model omits "language".

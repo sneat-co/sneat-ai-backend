@@ -216,7 +216,7 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 	case out.Semantic != nil:
 		err = r.runAction(userCtx, request, draft, *out.Semantic, lang, &response)
 	case out.Query != nil:
-		err = r.runQuery(userCtx, spaceReq, *out.Query, lang, &response)
+		err = r.runQuery(userCtx, spaceReq, *out.Query, lang, contactNames(sc), &response)
 	default:
 		response.Reply = out.Reply
 	}
@@ -332,7 +332,7 @@ func (r *Runner) runAction(ctx facade.ContextWithUser, request ports.ChatTurnReq
 
 // runQuery answers "what do I need to buy…" style questions from the
 // protocol's query endpoint, rendered deterministically.
-func (r *Runner) runQuery(ctx facade.ContextWithUser, spaceReq dto4spaceus.SpaceRequest, q queryOutput, lang string, response *ports.ChatTurnResponse) error {
+func (r *Runner) runQuery(ctx facade.ContextWithUser, spaceReq dto4spaceus.SpaceRequest, q queryOutput, lang string, names map[string]string, response *ports.ChatTurnResponse) error {
 	result, err := r.protocol.Query(ctx, dto4sneatai.QueryRequest{
 		SpaceRequest: spaceReq,
 		Contacts:     q.Contacts,
@@ -343,7 +343,7 @@ func (r *Runner) runQuery(ctx facade.ContextWithUser, spaceReq dto4spaceus.Space
 		return fmt.Errorf("query: %w", err)
 	}
 	response.ToolCalls = append(response.ToolCalls, ports.ToolCallSummary{Name: "query", Summary: fmt.Sprintf("%d items, %d happenings", len(result.Items), len(result.Happenings))})
-	response.Reply = renderQuery(result, lang)
+	response.Reply = renderQuery(result, lang, names)
 	for _, item := range result.Items {
 		if item.Link != "" && !contains(response.Links, item.Link) {
 			response.Links = append(response.Links, item.Link)
@@ -355,6 +355,30 @@ func (r *Runner) runQuery(ctx facade.ContextWithUser, spaceReq dto4spaceus.Space
 		}
 	}
 	return nil
+}
+
+// contactNames maps contact ids to display names from the Space context.
+func contactNames(sc dto4sneatai.ContextResponse) map[string]string {
+	names := make(map[string]string, len(sc.Contacts)+1)
+	add := func(c ports.Contact) {
+		name := c.Title
+		if name == "" {
+			name = strings.TrimSpace(c.First + " " + c.Last)
+		}
+		if name == "" {
+			name = c.Nick
+		}
+		if name != "" {
+			names[c.ID] = name
+		}
+	}
+	for _, c := range sc.Contacts {
+		add(c)
+	}
+	if sc.Me != nil {
+		add(*sc.Me)
+	}
+	return names
 }
 
 func contains(list []string, s string) bool {

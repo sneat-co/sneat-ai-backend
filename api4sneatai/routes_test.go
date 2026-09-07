@@ -115,7 +115,7 @@ func TestChatSend_HappyPath_ReturnsReplyAndForwardsBearer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
@@ -141,7 +141,7 @@ func TestChatSend_NoRunnerConfigured_Returns5xx(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 500 {
 		t.Fatalf("expected a server error when no runner is configured, got %d", resp.StatusCode)
 	}
@@ -156,7 +156,7 @@ func TestChatSend_NoAuth_Returns401(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d", resp.StatusCode)
 	}
@@ -176,7 +176,7 @@ func TestConversation_ReturnsPersistedMessages(t *testing.T) {
 	}
 	var sent dto4sneatai.ChatSendResponse
 	_ = json.NewDecoder(resp.Body).Decode(&sent)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 
 	getReq, _ := http.NewRequest(http.MethodGet, srv.URL+PathConversation+"?spaceID=fam1&conversationID="+sent.ConversationID, nil)
 	getReq.Header.Set("Authorization", "Bearer dev:u1")
@@ -184,7 +184,7 @@ func TestConversation_ReturnsPersistedMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer getResp.Body.Close()
+	defer func() { _ = getResp.Body.Close() }()
 	if getResp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d", getResp.StatusCode)
 	}

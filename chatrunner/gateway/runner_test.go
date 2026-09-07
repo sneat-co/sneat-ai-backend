@@ -178,8 +178,8 @@ func TestRunTurnPatchesOpenDraft(t *testing.T) {
 
 func TestRunTurnQueryRendersItems(t *testing.T) {
 	p := &fakeProtocol{query: dto4sneatai.QueryResponse{Items: []dto4sneatai.QueryItem{
-		{ListID: "buy!groceries", Item: ports.ListItem{Title: "кроссовки"}, Contacts: []string{"Василиса"}, Deadline: "2026-09-30", Link: "https://sneat.app/l/g"},
-		{ListID: "buy!groceries", Item: ports.ListItem{Title: "носки"}, Link: "https://sneat.app/l/g"},
+		{ListID: "buy!groceries", Item: ports.ListItem{Title: "кроссовки"}, Contacts: []string{"v"}, Deadline: "2026-09-30", Link: "https://sneat.app/l/g"},
+		{ListID: "buy!groceries", Item: ports.ListItem{Title: "носки для Vasilisa"}, Contacts: []string{"v"}, Link: "https://sneat.app/l/g"},
 	}}}
 	client := &fakeClient{text: `{"query":{"contacts":[{"mention":"Василисе"}]},"language":"ru"}`}
 	got, err := newRunner(client, p).RunTurn(context.Background(), turn("Что нужно купить Василисе?"))
@@ -189,7 +189,7 @@ func TestRunTurnQueryRendersItems(t *testing.T) {
 	if len(p.queried) != 1 || p.queried[0].Contacts[0].Mention != "Василисе" {
 		t.Fatalf("%+v", p.queried)
 	}
-	want := "Нужно купить:\n- кроссовки (для Василиса), до 2026-09-30\n- носки\nhttps://sneat.app/l/g"
+	want := "Нужно купить:\n- кроссовки (для Vasilisa), до 2026-09-30\n- носки для Vasilisa\nhttps://sneat.app/l/g"
 	if got.Reply != want {
 		t.Fatalf("reply:\n%s\nwant:\n%s", got.Reply, want)
 	}

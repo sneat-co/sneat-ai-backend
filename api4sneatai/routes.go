@@ -65,7 +65,7 @@ func (h handlers) patch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handlers) get(w http.ResponseWriter, r *http.Request) {
-	ctx, err := apicore.VerifyRequestAndCreateUserContext(w, r, verify.DefaultJsonWithAuthRequired)
+	ctx, err := apicore.VerifyRequestAndCreateUserContext(w, r, verify.NoContentAuthRequired)
 	if err != nil {
 		return
 	}
@@ -100,7 +100,7 @@ func (h handlers) cancel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h handlers) context(w http.ResponseWriter, r *http.Request) {
-	ctx, err := apicore.VerifyRequestAndCreateUserContext(w, r, verify.DefaultJsonWithAuthRequired)
+	ctx, err := apicore.VerifyRequestAndCreateUserContext(w, r, verify.NoContentAuthRequired)
 	if err != nil {
 		return
 	}

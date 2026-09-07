@@ -30,6 +30,7 @@ const (
 	PathSchema         = "/v0/sneatai/schema"
 	PathChatSend       = "/v0/sneatai/chat_send"
 	PathConversation   = "/v0/sneatai/conversation"
+	PathChatOptions    = "/v0/sneatai/chat_options"
 )
 
 // RegisterHttpRoutes registers the routes on handle.
@@ -46,6 +47,7 @@ func RegisterHttpRoutes(handle extension.HTTPHandleFunc, f *facade4sneatai.Facad
 	handle(http.MethodGet, PathSchema, h.schema)
 	handle(http.MethodPost, PathChatSend, h.chatSend)
 	handle(http.MethodGet, PathConversation, h.conversation)
+	handle(http.MethodGet, PathChatOptions, h.chatOptions)
 }
 
 type handlers struct {
@@ -124,6 +126,16 @@ func (h handlers) query(w http.ResponseWriter, r *http.Request) {
 func (h handlers) schema(w http.ResponseWriter, r *http.Request) {
 	ctx := context.Background()
 	apicore.ReturnJSON(ctx, w, r, http.StatusOK, nil, h.f.Schema(ctx))
+}
+
+// chatOptions handles GET chat_options: the providers/models a signed-in
+// caller may pick for chat_send.
+func (h handlers) chatOptions(w http.ResponseWriter, r *http.Request) {
+	ctx, err := apicore.VerifyRequestAndCreateUserContext(w, r, verify.NoContentAuthRequired)
+	if err != nil {
+		return
+	}
+	apicore.ReturnJSON(ctx, w, r, http.StatusOK, nil, h.f.ChatOptions(ctx))
 }
 
 // chatSend handles POST chat_send. It reads the raw Authorization header

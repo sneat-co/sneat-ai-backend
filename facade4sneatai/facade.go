@@ -1085,6 +1085,8 @@ func (f *Facade) SendMessage(ctx facade.ContextWithUser, request dto4sneatai.Cha
 		Language:       request.Language,
 		Token:          AuthTokenFromContext(ctx),
 		APIBaseURL:     f.chatAPIBaseURL,
+		Provider:       request.Provider,
+		Model:          request.Model,
 	}
 	turn, err := f.runner.RunTurn(ctx, turnReq)
 	if err != nil {
@@ -1103,6 +1105,7 @@ func (f *Facade) SendMessage(ctx facade.ContextWithUser, request dto4sneatai.Cha
 		entry.Data.LastUsage = &dbo4sneatai.ChatUsageDbo{Turns: turn.Usage.Turns, CostMicroUSD: turn.Usage.CostMicroUSD, DurationMS: turn.Usage.DurationMS}
 		entry.Data.Messages = append(entry.Data.Messages, dbo4sneatai.Message{
 			At: replyAt, Role: dbo4sneatai.RoleAssistant, Text: turn.Reply, ActionIDs: turn.ActionIDs, Links: turn.Links,
+			Provider: turn.Provider, Model: turn.Model,
 		})
 		return tx.Set(ctx, entry.Record)
 	})
@@ -1112,6 +1115,8 @@ func (f *Facade) SendMessage(ctx facade.ContextWithUser, request dto4sneatai.Cha
 	response = dto4sneatai.ChatSendResponse{
 		ConversationID: conversationID,
 		Reply:          turn.Reply,
+		Provider:       turn.Provider,
+		Model:          turn.Model,
 		ActionIDs:      turn.ActionIDs,
 		Links:          turn.Links,
 		Usage:          turn.Usage,
@@ -1129,6 +1134,21 @@ func runnerName(r ports.ChatRunner) string {
 		return n.Name()
 	}
 	return fmt.Sprintf("%T", r)
+}
+
+// ChatOptions lists the providers and models the configured runner offers.
+func (f *Facade) ChatOptions(context.Context) dto4sneatai.ChatOptionsResponse {
+	var response dto4sneatai.ChatOptionsResponse
+	if c, ok := f.runner.(ports.ChatCatalog); ok {
+		response.Providers = c.ChatProviders()
+		if len(response.Providers) > 0 {
+			response.DefaultProvider = response.Providers[0].ID
+		}
+	}
+	if response.Providers == nil {
+		response.Providers = []ports.ChatProvider{}
+	}
+	return response
 }
 
 // GetConversation returns a chat conversation's full message history.

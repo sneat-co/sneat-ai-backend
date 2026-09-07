@@ -220,6 +220,10 @@ type ChatSendRequest struct {
 	ConversationID string `json:"conversationID,omitempty"`
 	Text           string `json:"text"`
 	Language       string `json:"language,omitempty"`
+	// Provider and Model pick the AI provider/model for this turn (see GET
+	// chat_options); empty means the host default.
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
 }
 
 // Validate returns an error if the request is not valid.
@@ -237,6 +241,8 @@ func (v ChatSendRequest) Validate() error {
 type ChatSendResponse struct {
 	ConversationID string          `json:"conversationID"`
 	Reply          string          `json:"reply"`
+	Provider       string          `json:"provider,omitempty"`
+	Model          string          `json:"model,omitempty"`
 	ActionIDs      []string        `json:"actionIDs,omitempty"`
 	Links          []string        `json:"links,omitempty"`
 	Usage          ports.ChatUsage `json:"usage"`
@@ -272,4 +278,11 @@ type ChatMessage struct {
 type GetConversationResponse struct {
 	ConversationID string        `json:"conversationID"`
 	Messages       []ChatMessage `json:"messages"`
+}
+
+// ChatOptionsResponse lists the AI providers and models a caller may pick
+// for chat_send. Empty when the host's runner offers no choice.
+type ChatOptionsResponse struct {
+	Providers       []ports.ChatProvider `json:"providers"`
+	DefaultProvider string               `json:"defaultProvider,omitempty"`
 }

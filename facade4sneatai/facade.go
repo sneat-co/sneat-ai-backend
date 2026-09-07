@@ -204,6 +204,7 @@ func (f *Facade) CreateAction(ctx facade.ContextWithUser, request dto4sneatai.Cr
 		}
 		dbo.Patches = []dbo4sneatai.Patch{{At: now, Semantic: request.Semantic}}
 		dbo.Semantic = v.Semantic
+		dbo.CandidateHash = semanticHash(semantic)
 		dbo.Validation = &v
 		if err := dbo.Validate(); err != nil {
 			return err
@@ -256,6 +257,7 @@ func (f *Facade) PatchAction(ctx facade.ContextWithUser, request dto4sneatai.Pat
 		}
 		dbo.Patches = append(dbo.Patches, dbo4sneatai.Patch{At: now, Semantic: request.Patch})
 		dbo.Semantic = v.Semantic
+		dbo.CandidateHash = semanticHash(merged)
 		dbo.Validation = &v
 		dbo.Language = lang
 		dbo.Kind = string(v.Semantic.Kind)
@@ -372,7 +374,10 @@ func (f *Facade) CommitAction(ctx facade.ContextWithUser, request dto4sneatai.Co
 		if dbo.IsTerminal() {
 			return validation.NewBadRequestError(dbo4sneatai.ErrActionCancelled)
 		}
-		claimedHash = semanticHash(dbo.Semantic)
+		claimedHash = dbo.CandidateHash
+		if claimedHash == "" {
+			claimedHash = semanticHash(dbo.Semantic)
+		}
 		if lc := dbo.LastCommit(); lc != nil && lc.SemanticHash == claimedHash {
 			idempotent = true
 			return nil
@@ -450,7 +455,7 @@ func (f *Facade) upsertClientDraft(ctx facade.ContextWithUser, sc *spaceCtx, req
 			dbo.Conversation = request.Conversation
 		} else if dbo.IsTerminal() {
 			return validation.NewBadRequestError(dbo4sneatai.ErrActionCancelled)
-		} else if semanticHash(dbo.Semantic) == semanticHash(*request.Semantic) {
+		} else if dbo.CandidateHash == semanticHash(*request.Semantic) {
 			// Same candidate as already stored (e.g. a retried commit): keep the
 			// resolved semantic and the audit trail untouched.
 			return nil
@@ -460,6 +465,7 @@ func (f *Facade) upsertClientDraft(ctx facade.ContextWithUser, sc *spaceCtx, req
 		}
 		dbo.Patches = append(dbo.Patches, dbo4sneatai.Patch{At: now, Semantic: *request.Semantic})
 		dbo.Semantic = actionspec.Merge(actionspec.Semantic{}, *request.Semantic)
+		dbo.CandidateHash = semanticHash(*request.Semantic)
 		dbo.Kind = string(dbo.Semantic.Kind)
 		dbo.UpdatedAt = now
 		if err := dbo.Validate(); err != nil {
@@ -547,7 +553,7 @@ func (f *Facade) performCommit(ctx facade.ContextWithUser, sc *spaceCtx, dbo *db
 			result.HappeningID = prev.HappeningID
 		} else {
 			id, err := f.ports.Calendar.CreateHappening(ctx, userID, spaceID, ports.HappeningInput{Type: "single", Kind: "event", Title: title,
-				Slots: []ports.Slot{{ID: SingleSlotID, Repeats: "once", Date: b.Date.Resolved, Start: "00:00", End: "23:59"}}, ContactIDs: []string{b.Contact.ContactID}, TimeZone: sc.info.Timezone})
+				Slots: []ports.Slot{{ID: SingleSlotID, Repeats: "once", Date: b.Date.Resolved, Start: "00:00", End: "23:59"}}, ContactIDs: []string{b.Contact.ContactID}, TimeZone: firstNonEmpty(sc.info.Timezone, "UTC")})
 			if err != nil {
 				return result, fmt.Errorf("create birthday event: %w", err)
 			}
@@ -654,6 +660,9 @@ func portSlot(sl actionspec.Slot, tz string) ports.Slot {
 
 func happeningInput(lang string, s actionspec.Semantic, tz string) ports.HappeningInput {
 	sc := s.Schedule
+	if tz == "" {
+		tz = "UTC"
+	}
 	in := ports.HappeningInput{Kind: string(sc.Kind), Title: capitalize(sc.Activity.Text), TimeZone: tz, Type: "single"}
 	if sc.Provider != nil && sc.Provider.Text != "" && !strings.EqualFold(sc.Provider.Text, sc.Activity.Text) {
 		in.Title = capitalize(sc.Activity.Text) + " (" + sc.Provider.Text + ")"
@@ -707,6 +716,15 @@ func itemTitle(lang string, o actionspec.Text, contacts []actionspec.ContactRef)
 		l = i18n4sneatai.Pick(o.Language, lang, "")
 	}
 	return i18n4sneatai.T(l, "title.for", title, i18n4sneatai.Join(l, names))
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func capitalize(s string) string {

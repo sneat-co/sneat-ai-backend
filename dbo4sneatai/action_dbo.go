@@ -77,6 +77,10 @@ type ActionDbo struct {
 	Patches      []Patch     `json:"patches,omitempty" firestore:"patches,omitempty"`
 	// Semantic is the current merged candidate (with resolved values).
 	Semantic actionspec.Semantic `json:"semantic" firestore:"semantic"`
+	// CandidateHash identifies the candidate AS RECEIVED from the agent
+	// (before resolution and defaults); commits store it so a retry with the
+	// same candidate is recognised.
+	CandidateHash string `json:"candidateHash,omitempty" firestore:"candidateHash,omitempty"`
 	// Validation is the latest validation result.
 	Validation *semlint.Validation `json:"validation,omitempty" firestore:"validation,omitempty"`
 	// Commits records every commit (first creation and later amendments).

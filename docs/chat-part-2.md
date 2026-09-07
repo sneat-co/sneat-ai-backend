@@ -1,4 +1,15 @@
-# Chat part 2 — production ChatRunner
+# Chat part 2 — production ChatRunner (SHIPPED as `chatrunner/gateway`)
+
+> Status 2026-09-07: implemented in `chatrunner/gateway`. It differs from the
+> sketch below in one deliberate way: the gateway client is text-only, so the
+> runner asks the model for the semantic JSON candidate (or a query, or a
+> plain reply) and drives the facade itself — create/patch → validate →
+> ask or commit — instead of model-side tool use. One model call per turn,
+> deterministic replies from the validator/commit summary, EN/RU from the
+> existing i18n. Any provider behind `aigateway.Client` works (the host wires
+> Anthropic today; an Anthropic-compatible endpoint such as z.ai is an env
+> change in the host).
+
 
 Part 1 (this change) ships `chat_send`/`conversation` over the Action
 Protocol backend and one `ports.ChatRunner`: `chatrunner/claudecli`, which

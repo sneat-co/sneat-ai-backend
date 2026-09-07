@@ -70,3 +70,18 @@ func TestSchemaExamplesAreConsistent(t *testing.T) {
 		}
 	}
 }
+
+func TestIdentityIgnoresResolution(t *testing.T) {
+	a := Semantic{Kind: KindBuy, Operations: []Operation{{Objects: []Text{{Text: "shoes"}}, Contacts: []ContactRef{{Mention: "Vasilisa"}}}}}
+	b := a.Clone()
+	b.Operations[0].Contacts[0].ContactID, b.Operations[0].Contacts[0].Title = "v1", "Vasilisa"
+	b.Operations[0].ListID = ""
+	ia, ib := Identity(a), Identity(b)
+	if ia.Operations[0].Contacts[0].ContactID != "" || ib.Operations[0].Contacts[0].ContactID != "" {
+		t.Fatalf("%+v %+v", ia, ib)
+	}
+	c := Semantic{Kind: KindBuy, Operations: []Operation{{Objects: []Text{{Text: "shoes"}}, Contacts: []ContactRef{{ContactID: "v1"}}}}}
+	if Identity(c).Operations[0].Contacts[0].ContactID != "v1" {
+		t.Fatal("an id-only contact must keep its id")
+	}
+}

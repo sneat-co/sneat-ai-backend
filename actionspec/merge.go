@@ -62,6 +62,42 @@ func Canonical(s Semantic) Semantic {
 	return Merge(Semantic{}, s)
 }
 
+// Identity returns the form used to decide whether two candidates are the
+// same request: Canonical, with resolution artefacts removed — a contact
+// given by mention keeps only the mention (its ContactID is what Sneat
+// resolved, not what the user said).
+func Identity(s Semantic) Semantic {
+	c := Canonical(s)
+	strip := func(refs []ContactRef) {
+		for i := range refs {
+			if refs[i].Mention != "" {
+				refs[i].ContactID = ""
+			}
+		}
+	}
+	for i := range c.Operations {
+		strip(c.Operations[i].Contacts)
+		if d := c.Operations[i].Deadline; d != nil && d.Before != nil {
+			if d.Before.BirthdayOf != nil {
+				strip([]ContactRef{*d.Before.BirthdayOf})
+				if d.Before.BirthdayOf.Mention != "" {
+					d.Before.BirthdayOf.ContactID = ""
+				}
+			}
+			if d.Before.NextOccurrenceOf != nil && d.Before.NextOccurrenceOf.Contact != nil && d.Before.NextOccurrenceOf.Contact.Mention != "" {
+				d.Before.NextOccurrenceOf.Contact.ContactID = ""
+			}
+		}
+	}
+	if c.Schedule != nil {
+		strip(c.Schedule.Contacts)
+	}
+	if c.Birthday != nil && c.Birthday.Contact != nil && c.Birthday.Contact.Mention != "" {
+		c.Birthday.Contact.ContactID = ""
+	}
+	return c
+}
+
 func mergeOperation(base, patch Operation) Operation {
 	if patch.Verb != "" {
 		base.Verb = patch.Verb

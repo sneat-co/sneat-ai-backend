@@ -732,7 +732,7 @@ func firstQuestion(v semlint.Validation) string {
 
 func semanticHash(s actionspec.Semantic) string {
 	// resolved values depend on "now"; hash the agent-facing structure only
-	data, _ := json.Marshal(actionspec.Canonical(s))
+	data, _ := json.Marshal(actionspec.Identity(s))
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:8])
 }

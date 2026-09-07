@@ -178,8 +178,10 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 		return response, fmt.Errorf("load context: %w", err)
 	}
 	history, draft := r.loadHistory(userCtx, request)
+	contextMS := time.Since(started).Milliseconds()
 
 	prompt := buildPrompt(sc, request, history, draft)
+	modelStarted := time.Now()
 	completion, err := provider.Client.Complete(ctx, aigateway.Request{
 		Product:   r.opts.Product,
 		UserID:    request.UserID,
@@ -190,7 +192,12 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 		Messages:  prompt.Messages,
 		MaxTokens: r.opts.MaxTokens,
 	})
-	response.Usage = ports.ChatUsage{Turns: 1, CostMicroUSD: completion.CostMicroUSD}
+	response.Usage = ports.ChatUsage{
+		Turns:        1,
+		CostMicroUSD: completion.CostMicroUSD,
+		ContextMS:    contextMS,
+		ModelMS:      time.Since(modelStarted).Milliseconds(),
+	}
 	if err != nil {
 		return response, fmt.Errorf("model call: %w", err)
 	}
@@ -212,6 +219,7 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 	if lang == "" {
 		lang = detectLanguage(request.Text)
 	}
+	actionStarted := time.Now()
 	switch {
 	case out.Semantic != nil:
 		err = r.runAction(userCtx, request, draft, *out.Semantic, lang, &response)
@@ -220,6 +228,7 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 	default:
 		response.Reply = out.Reply
 	}
+	response.Usage.ActionMS = time.Since(actionStarted).Milliseconds()
 	response.Usage.DurationMS = time.Since(started).Milliseconds()
 	return response, err
 }

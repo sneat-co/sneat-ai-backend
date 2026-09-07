@@ -157,10 +157,22 @@ type ToolCallSummary struct {
 }
 
 // ChatUsage is the accounting a ChatRunner reports for one turn.
+//
+// The phase timings answer the only question a slow turn raises: was it the
+// model or was it us. They sum to a little less than DurationMS -- the
+// remainder is parsing and assembling the reply.
 type ChatUsage struct {
 	Turns        int   `json:"turns"`
 	CostMicroUSD int64 `json:"costMicroUSD"`
 	DurationMS   int64 `json:"durationMS"`
+	// ContextMS is the Space context and conversation history read, before
+	// the prompt is assembled.
+	ContextMS int64 `json:"contextMS,omitempty"`
+	// ModelMS is the single provider completion call.
+	ModelMS int64 `json:"modelMS,omitempty"`
+	// ActionMS is everything the model's output triggers: create or patch,
+	// validate, and commit through the domain facades.
+	ActionMS int64 `json:"actionMS,omitempty"`
 }
 
 // ChatTurnRequest is one user message a ChatRunner must reply to on behalf

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sneat-co/sneat-ai-backend/actionspec"
 	"github.com/sneat-co/sneat-ai-backend/dbo4sneatai"
@@ -19,11 +20,15 @@ import (
 type fakeClient struct {
 	text     string
 	err      error
+	delay    time.Duration
 	requests []aigateway.Request
 }
 
 func (c *fakeClient) Complete(_ context.Context, req aigateway.Request) (aigateway.Response, error) {
 	c.requests = append(c.requests, req)
+	if c.delay > 0 {
+		time.Sleep(c.delay)
+	}
 	if c.err != nil {
 		return aigateway.Response{}, c.err
 	}
@@ -273,5 +278,33 @@ func TestParseOutputToleratesBareSemanticAndThinking(t *testing.T) {
 	}
 	if _, err = parseOutput(`{"kind":"buy","bogus":1}`); err == nil {
 		t.Fatal("unknown fields in a bare semantic must be rejected")
+	}
+}
+
+// A slow turn raises exactly one question: the model, or us? The phase
+// timings answer it without a profiler, so a slow provider cannot be
+// mistaken for slow context loading or slow commits.
+func TestRunTurnReportsWhereTheTimeWent(t *testing.T) {
+	p := &fakeProtocol{
+		create: dto4sneatai.ActionResponse{ActionID: "act_1", Status: dbo4sneatai.StatusValidated, Validation: semlint.Validation{CanCommit: true}},
+		commit: dto4sneatai.CommitActionResponse{ActionID: "act_1", Status: dbo4sneatai.StatusCommitted, Reply: "Added milk"},
+	}
+	client := &fakeClient{
+		delay: 30 * time.Millisecond,
+		text:  `{"semantic":{"kind":"buy","operations":[{"objects":[{"text":"milk","language":"en"}]}]},"language":"en"}`,
+	}
+	got, err := newRunner(client, p).RunTurn(context.Background(), turn("Buy milk"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	usage := got.Usage
+	if usage.ModelMS < 25 {
+		t.Fatalf("the provider call took 30ms but modelMS = %d", usage.ModelMS)
+	}
+	if usage.DurationMS < usage.ModelMS {
+		t.Fatalf("total %dms is below the model call alone (%dms)", usage.DurationMS, usage.ModelMS)
+	}
+	if usage.ContextMS+usage.ModelMS+usage.ActionMS > usage.DurationMS {
+		t.Fatalf("phases %d+%d+%d exceed the total %d", usage.ContextMS, usage.ModelMS, usage.ActionMS, usage.DurationMS)
 	}
 }

@@ -28,6 +28,8 @@ const (
 	PathContext        = "/v0/sneatai/context"
 	PathQuery          = "/v0/sneatai/query"
 	PathSchema         = "/v0/sneatai/schema"
+	PathChatSend       = "/v0/sneatai/chat_send"
+	PathConversation   = "/v0/sneatai/conversation"
 )
 
 // RegisterHttpRoutes registers the routes on handle.
@@ -42,6 +44,8 @@ func RegisterHttpRoutes(handle extension.HTTPHandleFunc, f *facade4sneatai.Facad
 	handle(http.MethodGet, PathContext, h.context)
 	handle(http.MethodPost, PathQuery, h.query)
 	handle(http.MethodGet, PathSchema, h.schema)
+	handle(http.MethodPost, PathChatSend, h.chatSend)
+	handle(http.MethodGet, PathConversation, h.conversation)
 }
 
 type handlers struct {
@@ -120,4 +124,29 @@ func (h handlers) query(w http.ResponseWriter, r *http.Request) {
 func (h handlers) schema(w http.ResponseWriter, r *http.Request) {
 	ctx := context.Background()
 	apicore.ReturnJSON(ctx, w, r, http.StatusOK, nil, h.f.Schema(ctx))
+}
+
+// chatSend handles POST chat_send. It reads the raw Authorization header
+// (there is no apicore helper for it) and attaches it to the facade context
+// so a ChatRunner can act as the same caller.
+func (h handlers) chatSend(w http.ResponseWriter, r *http.Request) {
+	var request dto4sneatai.ChatSendRequest
+	ctxWithUser, err := apicore.VerifyAuthenticatedRequestAndDecodeBody(w, r, verify.DefaultJsonWithAuthRequired, &request)
+	if err != nil {
+		return
+	}
+	ctxWithUser = facade4sneatai.WithAuthToken(ctxWithUser, r.Header.Get("Authorization"))
+	response, err := h.f.SendMessage(ctxWithUser, request)
+	apicore.ReturnJSON(ctxWithUser, w, r, http.StatusOK, err, response)
+}
+
+func (h handlers) conversation(w http.ResponseWriter, r *http.Request) {
+	ctx, err := apicore.VerifyRequestAndCreateUserContext(w, r, verify.NoContentAuthRequired)
+	if err != nil {
+		return
+	}
+	q := r.URL.Query()
+	request := dto4sneatai.GetConversationRequest{SpaceRequest: dto4spaceus.NewSpaceRequest(coretypes.SpaceID(q.Get("spaceID"))), ConversationID: q.Get("conversationID")}
+	response, err := h.f.GetConversation(ctx, request)
+	apicore.ReturnJSON(ctx, w, r, http.StatusOK, err, response)
 }

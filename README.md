@@ -43,6 +43,26 @@ decides commit eligibility.
 Also: `GET context?spaceID=` (space snapshot), `POST query` (what to buy for
 X / before Y), `GET schema`.
 
+## Chat
+
+`POST chat_send` and `GET conversation` let an authenticated Space member
+talk to an AI agent in plain language instead of driving the Action Protocol
+directly. `facade4sneatai.SendMessage` persists the user's message, calls a
+`ports.ChatRunner` (outside the transaction), then persists the assistant's
+reply — the runner is the only thing that changes between local development
+and production.
+
+- `chatrunner/claudecli`: spawns the local `claude` CLI once per turn (same
+  protocol as chatwright's `claudeprint` platform), so a chat message can be
+  answered by a real Claude Code session driving the `sneat` skill. This is
+  what `cmd/sneat-local-server` wires up for local dev.
+- `chatrunner/anthropic`: the production runner (in-process, via
+  `aigateway`); not implemented yet — see
+  [docs/chat-part-2.md](docs/chat-part-2.md).
+
+`sneataiext.Dependencies.ChatRunner` is nil by default: `chat_send` then
+returns an error rather than the extension failing to build.
+
 ## Development
 
 ```bash

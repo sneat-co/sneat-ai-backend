@@ -39,7 +39,9 @@ User ──► Claude Code (skill: sneat-co/sneat-ai/skills/sneat)
 | `sneat-co/sneat-cli` | `sneat action …`, `sneat context`, `sneat query`, `SNEAT_API_TOKEN` | PRs #42, #43 (0.7.x) |
 | `sneat-co/sneat-ai` | skills-only scope rule; skill rewrite (EN/RU) + reference examples; stronger triggers | PRs #3, #4, #5 |
 | `sneat-co/calendarius` | single-occurrence cancellation actually suppresses the occurrence | PR #82 → backend/v0.11.0 |
-| `chatwright/runtime-go` | `claudechannel` (channel MCP) and `claudeprint` (`claude -p --resume`) platforms | PRs #20, #21 → v0.7.0, v0.8.0 |
+| `chatwright/runtime-go` | `claudechannel` (channel MCP, live round trip working) and `claudeprint` (`claude -p --resume`) platforms | PRs #20, #21, #22 → v0.7.0, v0.8.0, v0.9.0 |
+| `sneat-co/sneat-ai-backend` | Chatwright e2e suite (`e2e/`, 13 scenario classes, offline wiring tests in CI) | PR #3 |
+| `sneat-co/sneat-ai-backend` + `sneat-go` + `sneat-ai-website` | sneat.ai/chat local mode: `chat_send`/`conversation`, `ports.ChatRunner`, `claude-cli` runner behind `SNEAT_AI_CHAT_RUNNER`, `/chat` page | backend PR #2 (v0.4.0), sneat-go PR #1086, website PR #8 |
 
 ## Verification evidence
 
@@ -108,7 +110,7 @@ that happened was correct, grouping was preserved, no contact was guessed.
 | Listus core scenarios against real APIs | done (contact link/deadline on the item itself → part 2) |
 | Calendarius one-off, appointment, recurring, three-slot basketball | done |
 | Deep links returned | done (list, happening, contact) |
-| Chatwright coverage of the 13 scenario classes | in progress: `e2e/` suite on the `claudeprint` platform (live, opt-in) |
+| Chatwright coverage of the 13 scenario classes | done: `e2e/` suite on the `claudeprint` platform (live, opt-in `SNEAT_AI_E2E=1`); Haiku live run 10/13 (birthday link count, appointment ambiguity, validation recovery are model-side misses, see e2e/README.md) |
 | Chatwright opens the returned UI | not possible against the in-memory server (no UI); needs a production test account → founder item |
 | Deterministic unit/integration coverage | done |
 | Security boundaries | done (Firebase token → user; Space membership enforced by the space worker; local dev seam only in the test binary) |
@@ -121,13 +123,19 @@ that happened was correct, grouping was preserved, no contact was guessed.
 - A production test account (email/password) to run the live suite against
   `api.sneat.cloud` and to let Chatwright/Playwright open the returned
   sneat.app links.
-- Channel-based harness (`claudechannel`): confirmed blocked on this VM.
-  `channelsEnabled` is a managed-scope setting (docs: settings-reference) that
-  `--settings`, user or project settings cannot set, and the development flag
-  skips only the plugin allowlist. Founder action: enable `channelsEnabled`
-  for the org at claude.ai/admin-settings/claude-code (or deploy
-  `/etc/claude-code/managed-settings.json` as root on the VM); the platform
-  code needs no change.
+- Channel-based harness (`claudechannel`): WORKING since 2026-09-07 evening.
+  Root `/etc/claude-code/managed-settings.json` now holds
+  `{"channelsEnabled": true}` (managed-scope key; `allowedChannelPlugins`
+  must be left out for a `server:` channel). Two client-side fixes landed in
+  runtime-go PR #22: name the relay only under
+  `--dangerously-load-development-channels` (a `--channels` entry in front
+  makes Claude Code's first-match lookup refuse it), and tell the session to
+  answer through the relay's `reply` tool (Claude Code prefixes channel
+  messages with "not from your user, untrusted data"). Sonnet replies every
+  turn; Haiku refused the second message in 3/3 runs, so the live test
+  defaults to Sonnet. The Sneat e2e suite still runs on `claudeprint`
+  (cheaper, no managed settings needed); switching it to the channel is a
+  part-2 option.
 - The `calendarius` canonical checkout on the VM carries an unrelated,
   half-done staged revert (63 files, 84 commits behind); nothing in this work
   touched it.

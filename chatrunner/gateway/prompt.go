@@ -134,10 +134,13 @@ func contactLine(c ports.Contact) string {
 	return s
 }
 
-// parseOutput extracts the JSON object from the model's text.
+// parseOutput extracts the JSON object from the model's text. Models do
+// not all follow the wrapper contract: some return the Semantic object
+// itself (with "kind"/"operations"/"schedule"/"birthday" at the top level),
+// wrap it in fences, or prefix reasoning in <think> tags; all are accepted.
 func parseOutput(text string) (output, error) {
 	var out output
-	text = strings.TrimSpace(text)
+	text = stripThinking(strings.TrimSpace(text))
 	if i := strings.Index(text, "{"); i >= 0 {
 		if j := strings.LastIndex(text, "}"); j > i {
 			text = text[i : j+1]
@@ -149,6 +152,19 @@ func parseOutput(text string) (output, error) {
 	if err := json.Unmarshal([]byte(text), &out); err != nil {
 		return out, fmt.Errorf("model output: %w", err)
 	}
+	if out.Semantic == nil && out.Query == nil && strings.TrimSpace(out.Reply) == "" {
+		// Bare Semantic object?
+		var probe map[string]json.RawMessage
+		if json.Unmarshal([]byte(text), &probe) == nil && hasAny(probe, "kind", "operations", "schedule", "birthday") {
+			delete(probe, "language")
+			raw, _ := json.Marshal(probe)
+			if sem, err := actionspec.ParseSemantic(raw); err == nil {
+				out.Semantic = &sem
+			} else {
+				return out, fmt.Errorf("model output: %w", err)
+			}
+		}
+	}
 	if out.Semantic != nil {
 		if out.Semantic.Kind == "" {
 			out.Semantic.Kind = out.Semantic.InferKind()
@@ -158,6 +174,30 @@ func parseOutput(text string) (output, error) {
 		return out, errors.New("model output has no semantic, query or reply")
 	}
 	return out, nil
+}
+
+func hasAny(m map[string]json.RawMessage, keys ...string) bool {
+	for _, k := range keys {
+		if _, ok := m[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// stripThinking removes a leading <think>…</think> block some models emit.
+func stripThinking(text string) string {
+	for {
+		start := strings.Index(text, "<think>")
+		if start < 0 {
+			return text
+		}
+		end := strings.Index(text[start:], "</think>")
+		if end < 0 {
+			return strings.TrimSpace(text[:start])
+		}
+		text = strings.TrimSpace(text[:start] + text[start+end+len("</think>"):])
+	}
 }
 
 // questionText joins the validator's questions into one reply.

@@ -41,7 +41,7 @@ User ──► Claude Code (skill: sneat-co/sneat-ai/skills/sneat)
 | `sneat-co/calendarius` | single-occurrence cancellation actually suppresses the occurrence | PR #82 → backend/v0.11.0 |
 | `chatwright/runtime-go` | `claudechannel` (channel MCP, live round trip working) and `claudeprint` (`claude -p --resume`) platforms | PRs #20, #21, #22 → v0.7.0, v0.8.0, v0.9.0 |
 | `sneat-co/sneat-ai-backend` | Chatwright e2e suite (`e2e/`, 13 scenario classes, offline wiring tests in CI) | PR #3 |
-| `sneat-co/sneat-ai-backend` + `sneat-go` + `sneat-ai-website` | sneat.ai/chat local mode: `chat_send`/`conversation`, `ports.ChatRunner`, `claude-cli` runner behind `SNEAT_AI_CHAT_RUNNER`, `/chat` page | backend PR #2 (v0.4.0), sneat-go PR #1086, website PR #8 |
+| `sneat-co/sneat-ai-backend` + `sneat-go` + `sneat-ai-website` | sneat.ai/chat: `chat_send`/`conversation`, `ports.ChatRunner`, `claude-cli` runner (local, subscription) and `gateway` runner (production, AI gateway, one model call per turn), `/chat` page | backend PRs #2, #4, #5; sneat-go PRs #1086, #1088; website PR #8 |
 
 ## Verification evidence
 

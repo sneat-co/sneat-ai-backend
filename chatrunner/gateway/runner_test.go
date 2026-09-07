@@ -261,3 +261,17 @@ func TestProvidersAndModelRouting(t *testing.T) {
 		t.Fatalf("unknown: %v", err)
 	}
 }
+
+func TestParseOutputToleratesBareSemanticAndThinking(t *testing.T) {
+	out, err := parseOutput(`{"kind":"buy","operations":[{"objects":[{"text":"apples","language":"en"}],"contacts":[{"mention":"Vasilisa"}],"deadline":{"weekday":"fr"}}],"language":"en"}`)
+	if err != nil || out.Semantic == nil || out.Semantic.Kind != actionspec.KindBuy || out.Semantic.Operations[0].Contacts[0].Mention != "Vasilisa" {
+		t.Fatalf("bare semantic: %v %+v", err, out)
+	}
+	out, err = parseOutput("<think>the user wants a patch</think>\n{\"schedule\":{\"contacts\":[{\"mention\":\"Vasilisa\"}],\"slots\":[{\"weekday\":\"fr\",\"time\":\"16:30\"}]},\"language\":\"en\"}")
+	if err != nil || out.Semantic == nil || out.Semantic.Schedule == nil || out.Semantic.Schedule.Slots[0].Time != "16:30" {
+		t.Fatalf("bare patch after thinking: %v %+v", err, out)
+	}
+	if _, err = parseOutput(`{"kind":"buy","bogus":1}`); err == nil {
+		t.Fatal("unknown fields in a bare semantic must be rejected")
+	}
+}

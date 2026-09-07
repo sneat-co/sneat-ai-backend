@@ -180,11 +180,37 @@ type ChatTurnRequest struct {
 	// APIBaseURL is the Sneat API host the runner should call (e.g.
 	// http://127.0.0.1:4310/v0/ or https://api.sneat.cloud/v0/).
 	APIBaseURL string
+	// Provider and Model select which AI provider/model answers this turn;
+	// empty means the runner's default. See ChatCatalog for what is offered.
+	Provider string
+	Model    string
+}
+
+// ChatModel is one selectable model of a provider.
+type ChatModel struct {
+	ID    string `json:"id"`
+	Title string `json:"title,omitempty"`
+}
+
+// ChatProvider is one selectable AI provider with its models.
+type ChatProvider struct {
+	ID           string      `json:"id"`
+	Title        string      `json:"title,omitempty"`
+	Models       []ChatModel `json:"models,omitempty"`
+	DefaultModel string      `json:"defaultModel,omitempty"`
+}
+
+// ChatCatalog is implemented by runners that let the caller choose the
+// provider and model per turn (ChatTurnRequest.Provider/Model).
+type ChatCatalog interface {
+	ChatProviders() []ChatProvider
 }
 
 // ChatTurnResponse is what a ChatRunner produced for one turn.
 type ChatTurnResponse struct {
 	Reply     string            `json:"reply"`
+	Provider  string            `json:"provider,omitempty"`
+	Model     string            `json:"model,omitempty"`
 	ActionIDs []string          `json:"actionIDs,omitempty"`
 	Links     []string          `json:"links,omitempty"`
 	ToolCalls []ToolCallSummary `json:"toolCalls,omitempty"`

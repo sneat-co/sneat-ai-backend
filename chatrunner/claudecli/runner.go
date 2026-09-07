@@ -107,11 +107,34 @@ func sanitizeForPath(s string) string {
 	return b.String()
 }
 
+// ProviderID is how this runner is selected in ChatTurnRequest.Provider.
+const ProviderID = "claude-cli"
+
+// models the local claude CLI accepts as --model aliases.
+var models = []ports.ChatModel{{ID: "haiku", Title: "Claude Haiku (CLI)"}, {ID: "sonnet", Title: "Claude Sonnet (CLI)"}, {ID: "opus", Title: "Claude Opus (CLI)"}}
+
+// ChatProviders implements ports.ChatCatalog.
+func (r *Runner) ChatProviders() []ports.ChatProvider {
+	def := r.opts.Model
+	if def == "" {
+		def = "haiku"
+	}
+	return []ports.ChatProvider{{ID: ProviderID, Title: "Claude Code CLI (local subscription)", Models: models, DefaultModel: def}}
+}
+
+// modelFor is the request's model when set, else the configured default.
+func (r *Runner) modelFor(request ports.ChatTurnRequest) string {
+	if request.Model != "" {
+		return request.Model
+	}
+	return r.opts.Model
+}
+
 // buildArgs assembles the claude command line for one turn.
 func (r *Runner) buildArgs(sessionID string, first bool, request ports.ChatTurnRequest) []string {
 	args := []string{"-p", request.Text, "--output-format", "stream-json", "--verbose"}
-	if r.opts.Model != "" {
-		args = append(args, "--model", r.opts.Model)
+	if model := r.modelFor(request); model != "" {
+		args = append(args, "--model", model)
 	}
 	args = append(args, "--max-turns", strconv.Itoa(r.opts.maxTurns()))
 	args = append(args, "--allowedTools", r.opts.allowedTools())
@@ -261,6 +284,7 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 		ToolCalls: toolCalls,
 		Usage:     usage,
 	}
+	response.Provider, response.Model = ProviderID, r.modelFor(request)
 	return response, nil
 }
 

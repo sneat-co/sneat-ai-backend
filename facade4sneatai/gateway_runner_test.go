@@ -79,6 +79,14 @@ func TestGatewayRunner_EndToEnd(t *testing.T) {
 		t.Fatalf("turn 3 history: %+v", third.Messages)
 	}
 
+	opts := f.ChatOptions(ctx)
+	if len(opts.Providers) != 1 || opts.Providers[0].ID != "anthropic" || opts.DefaultProvider != "anthropic" {
+		t.Fatalf("chat options: %+v", opts)
+	}
+	if resp3.Provider != "anthropic" || resp3.Model != "scripted" {
+		t.Fatalf("provider/model on response: %+v", resp3)
+	}
+
 	conv, err := f.GetConversation(ctx, dto4sneatai.GetConversationRequest{SpaceRequest: space, ConversationID: resp.ConversationID})
 	if err != nil || len(conv.Messages) != 6 {
 		t.Fatalf("conversation: %v %d messages", err, len(conv.Messages))

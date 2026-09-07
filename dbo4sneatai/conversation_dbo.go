@@ -21,6 +21,9 @@ type Message struct {
 	Text string      `json:"text" firestore:"text"`
 	// ActionIDs are act_* records this message caused or references.
 	ActionIDs []string `json:"actionIDs,omitempty" firestore:"actionIDs,omitempty"`
+	// Provider and Model record which AI answered (assistant messages).
+	Provider string `json:"provider,omitempty" firestore:"provider,omitempty"`
+	Model    string `json:"model,omitempty" firestore:"model,omitempty"`
 	// Links are Sneat UI deep links surfaced by this message.
 	Links []string `json:"links,omitempty" firestore:"links,omitempty"`
 }

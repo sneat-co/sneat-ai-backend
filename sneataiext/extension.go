@@ -32,12 +32,26 @@ func Extension(deps Dependencies) extension.Config {
 	f := facade4sneatai.New(deps.Ports, deps.ChatRunner, deps.AppBaseURL, deps.ChatAPIBaseURL)
 	// An in-process runner (chatrunner/gateway) drives the protocol through
 	// the facade itself; it is built before the facade, so bind it here.
-	if binder, ok := deps.ChatRunner.(interface{ BindProtocol(gateway.Protocol) }); ok {
-		binder.BindProtocol(f)
-	}
+	bindProtocol(deps.ChatRunner, f)
 	return extension.NewExtension(const4sneatai.ExtensionID,
 		extension.RegisterRoutes(func(handle extension.HTTPHandleFunc) {
 			api4sneatai.RegisterHttpRoutes(handle, f)
 		}),
 	)
+}
+
+// bindProtocol attaches the facade to every runner that drives the protocol
+// in-process, looking through a multi runner's members.
+func bindProtocol(runner ports.ChatRunner, f *facade4sneatai.Facade) {
+	if runner == nil {
+		return
+	}
+	if binder, ok := runner.(interface{ BindProtocol(gateway.Protocol) }); ok {
+		binder.BindProtocol(f)
+	}
+	if m, ok := runner.(interface{ Runners() []ports.ChatRunner }); ok {
+		for _, member := range m.Runners() {
+			bindProtocol(member, f)
+		}
+	}
 }

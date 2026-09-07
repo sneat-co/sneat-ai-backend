@@ -178,3 +178,14 @@ func TestSanitizedEnvironStripsBearerScheme(t *testing.T) {
 		}
 	}
 }
+
+func TestModelForAndCatalog(t *testing.T) {
+	r := New(Options{Model: "sonnet"})
+	if r.modelFor(ports.ChatTurnRequest{}) != "sonnet" || r.modelFor(ports.ChatTurnRequest{Model: "opus"}) != "opus" {
+		t.Fatal("modelFor")
+	}
+	got := r.ChatProviders()
+	if len(got) != 1 || got[0].ID != ProviderID || got[0].DefaultModel != "sonnet" || len(got[0].Models) != 3 {
+		t.Fatalf("%+v", got)
+	}
+}

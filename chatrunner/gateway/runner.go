@@ -40,9 +40,24 @@ type Protocol interface {
 	Query(ctx facade.ContextWithUser, request dto4sneatai.QueryRequest) (dto4sneatai.QueryResponse, error)
 }
 
+// Provider is one AI provider the runner can route a turn to.
+type Provider struct {
+	// ID is what ChatTurnRequest.Provider names, e.g. "anthropic", "zai".
+	ID    string
+	Title string
+	// Client is the metered gateway client for this provider.
+	Client aigateway.Client
+	// Models the UI may offer; a request may still name any model id.
+	Models []ports.ChatModel
+	// DefaultModel is used when the request names none ("" = the client's
+	// own default).
+	DefaultModel string
+}
+
 // Options configure the runner.
 type Options struct {
-	// Model overrides the gateway's default model when set.
+	// Model is the fallback model when neither the request nor the provider
+	// names one.
 	Model string
 	// Product is the metering attribution; defaults to "sneatai".
 	Product string
@@ -53,11 +68,11 @@ type Options struct {
 	HistoryTurns int
 }
 
-// Runner implements ports.ChatRunner over an aigateway.Client.
+// Runner implements ports.ChatRunner over one or more aigateway.Clients.
 type Runner struct {
-	client   aigateway.Client
-	protocol Protocol
-	opts     Options
+	providers []Provider
+	protocol  Protocol
+	opts      Options
 }
 
 // ErrNotBound is returned when RunTurn is called before BindProtocol.
@@ -66,11 +81,25 @@ var ErrNotBound = errors.New("gateway chat runner: protocol not bound")
 // ErrNoClient is returned when the runner was built without a gateway client.
 var ErrNoClient = errors.New("gateway chat runner: no AI gateway client")
 
-var _ ports.ChatRunner = (*Runner)(nil)
+// ErrUnknownProvider is returned when a request names a provider the runner
+// does not have.
+var ErrUnknownProvider = errors.New("gateway chat runner: unknown provider")
 
-// New builds a runner over client. The facade is attached later with
-// BindProtocol because the facade itself is built with the runner.
+var (
+	_ ports.ChatRunner  = (*Runner)(nil)
+	_ ports.ChatCatalog = (*Runner)(nil)
+)
+
+// New builds a runner over one client registered as provider "anthropic".
+// The facade is attached later with BindProtocol because the facade itself
+// is built with the runner.
 func New(client aigateway.Client, opts Options) *Runner {
+	return NewWithProviders([]Provider{{ID: "anthropic", Title: "Anthropic", Client: client, DefaultModel: opts.Model}}, opts)
+}
+
+// NewWithProviders builds a runner that routes each turn to the provider
+// the request names (the first one by default).
+func NewWithProviders(providers []Provider, opts Options) *Runner {
 	if opts.Product == "" {
 		opts.Product = "sneatai"
 	}
@@ -80,7 +109,47 @@ func New(client aigateway.Client, opts Options) *Runner {
 	if opts.HistoryTurns <= 0 {
 		opts.HistoryTurns = 12
 	}
-	return &Runner{client: client, opts: opts}
+	return &Runner{providers: providers, opts: opts}
+}
+
+// ChatProviders implements ports.ChatCatalog.
+func (r *Runner) ChatProviders() []ports.ChatProvider {
+	out := make([]ports.ChatProvider, 0, len(r.providers))
+	for _, p := range r.providers {
+		out = append(out, ports.ChatProvider{ID: p.ID, Title: p.Title, Models: p.Models, DefaultModel: p.DefaultModel})
+	}
+	return out
+}
+
+// route picks the provider and model for a request.
+func (r *Runner) route(request ports.ChatTurnRequest) (Provider, string, error) {
+	if len(r.providers) == 0 {
+		return Provider{}, "", ErrNoClient
+	}
+	p := r.providers[0]
+	if request.Provider != "" {
+		found := false
+		for _, candidate := range r.providers {
+			if candidate.ID == request.Provider {
+				p, found = candidate, true
+				break
+			}
+		}
+		if !found {
+			return Provider{}, "", fmt.Errorf("%w: %s", ErrUnknownProvider, request.Provider)
+		}
+	}
+	if p.Client == nil {
+		return Provider{}, "", ErrNoClient
+	}
+	model := request.Model
+	if model == "" {
+		model = p.DefaultModel
+	}
+	if model == "" {
+		model = r.opts.Model
+	}
+	return p, model, nil
 }
 
 // Name identifies this runner for audit.
@@ -95,9 +164,11 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 	if r.protocol == nil {
 		return response, ErrNotBound
 	}
-	if r.client == nil {
-		return response, ErrNoClient
+	provider, model, err := r.route(request)
+	if err != nil {
+		return response, err
 	}
+	response.Provider, response.Model = provider.ID, model
 	started := time.Now()
 	userCtx := facade.NewContextWithUserID(ctx, request.UserID)
 	spaceReq := dto4spaceus.NewSpaceRequest(coretypes.SpaceID(request.SpaceID))
@@ -109,12 +180,12 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 	history, draft := r.loadHistory(userCtx, request)
 
 	prompt := buildPrompt(sc, request, history, draft)
-	completion, err := r.client.Complete(ctx, aigateway.Request{
+	completion, err := provider.Client.Complete(ctx, aigateway.Request{
 		Product:   r.opts.Product,
 		UserID:    request.UserID,
 		SpaceID:   request.SpaceID,
 		Purpose:   "chat-turn",
-		Model:     r.opts.Model,
+		Model:     model,
 		System:    prompt.System,
 		Messages:  prompt.Messages,
 		MaxTokens: r.opts.MaxTokens,
@@ -122,6 +193,9 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 	response.Usage = ports.ChatUsage{Turns: 1, CostMicroUSD: completion.CostMicroUSD}
 	if err != nil {
 		return response, fmt.Errorf("model call: %w", err)
+	}
+	if completion.Model != "" {
+		response.Model = completion.Model
 	}
 	out, err := parseOutput(completion.Text)
 	if err != nil {

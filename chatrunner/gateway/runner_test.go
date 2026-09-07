@@ -234,3 +234,30 @@ func TestParseOutput(t *testing.T) {
 		t.Fatal("language detection")
 	}
 }
+
+func TestProvidersAndModelRouting(t *testing.T) {
+	anth := &fakeClient{text: `{"reply":"from anthropic"}`}
+	zai := &fakeClient{text: `{"reply":"from zai"}`}
+	r := NewWithProviders([]Provider{
+		{ID: "anthropic", Title: "Anthropic", Client: anth, Models: []ports.ChatModel{{ID: "claude-haiku-4-5"}}, DefaultModel: "claude-haiku-4-5"},
+		{ID: "zai", Title: "z.ai", Client: zai, Models: []ports.ChatModel{{ID: "glm-4.7"}}, DefaultModel: "glm-4.7"},
+	}, Options{})
+	r.BindProtocol(&fakeProtocol{})
+	if got := r.ChatProviders(); len(got) != 2 || got[1].ID != "zai" || got[0].DefaultModel != "claude-haiku-4-5" {
+		t.Fatalf("%+v", got)
+	}
+	resp, err := r.RunTurn(context.Background(), turn("hi"))
+	if err != nil || resp.Provider != "anthropic" || resp.Model != "test" || anth.requests[0].Model != "claude-haiku-4-5" {
+		t.Fatalf("default: %v %+v", err, resp)
+	}
+	req := turn("hi")
+	req.Provider, req.Model = "zai", "glm-4.5-air"
+	resp, err = r.RunTurn(context.Background(), req)
+	if err != nil || resp.Provider != "zai" || resp.Reply != "from zai" || zai.requests[0].Model != "glm-4.5-air" {
+		t.Fatalf("zai: %v %+v", err, resp)
+	}
+	req.Provider = "nope"
+	if _, err = r.RunTurn(context.Background(), req); !errors.Is(err, ErrUnknownProvider) {
+		t.Fatalf("unknown: %v", err)
+	}
+}

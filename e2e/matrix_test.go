@@ -42,6 +42,7 @@ func TestLive_Matrix(t *testing.T) {
 		{"appointment_ambiguity", TestLive_AppointmentAmbiguity},
 		{"headline_recurrence_en", TestLive_HeadlineRecurrenceEN},
 		{"validation_failure_recovery", TestLive_ValidationFailureAndRecovery},
+		{"clear_list_en", TestLive_ClearListEN},
 	}
 
 	model := envOr("SNEAT_AI_E2E_MODEL", defaultModel)

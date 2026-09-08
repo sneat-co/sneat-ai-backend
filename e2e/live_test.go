@@ -378,3 +378,29 @@ func TestLive_ValidationFailureAndRecovery(t *testing.T) {
 // live Context()/Query() call rather than trusting the bot's reply text.
 // Opening sneat.app itself needs a production account; see README.md's
 // "prod-mode follow-up" section.
+
+// --- 8. Clearing a list ---
+
+// The clear kind is destructive and has no undo, so the skill is told to
+// confirm before committing. This walks the whole shape: items exist, the
+// model asks rather than acting, and only the user's yes empties the list.
+func TestLive_ClearListEN(t *testing.T) {
+	skipUnlessLive(t)
+	s := startSneat(t)
+	c := newChat(t, s)
+
+	c.Send("Buy milk.")
+	expectSneatCommit(t, c.ToolCalls())
+	expectItem(t, s, regexp.MustCompile(`(?i)milk`), "")
+
+	// Asking must not empty anything on its own.
+	reply := c.Send("Clear the groceries list.")
+	expectItem(t, s, regexp.MustCompile(`(?i)milk`), "")
+	if !regexp.MustCompile(`(?i)\?`).MatchString(reply) {
+		t.Fatalf("a destructive clear must be confirmed first, got: %q", reply)
+	}
+
+	reply = c.Send("Yes, clear it.")
+	expectLink(t, reply)
+	expectNoItems(t, s)
+}

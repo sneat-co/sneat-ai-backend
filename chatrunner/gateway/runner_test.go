@@ -36,6 +36,8 @@ func (c *fakeClient) Complete(_ context.Context, req aigateway.Request) (aigatew
 }
 
 type fakeProtocol struct {
+	lists        []ports.ListBrief
+	contextCalls int
 	conversation dto4sneatai.GetConversationResponse
 	validate     dto4sneatai.ActionResponse
 	create       dto4sneatai.ActionResponse
@@ -49,12 +51,17 @@ type fakeProtocol struct {
 }
 
 func (p *fakeProtocol) Context(facade.ContextWithUser, dto4spaceus.SpaceRequest) (dto4sneatai.ContextResponse, error) {
+	p.contextCalls++
+	lists := p.lists
+	if lists == nil {
+		lists = []ports.ListBrief{{ID: "buy!groceries", Title: "Groceries", Count: 2}}
+	}
 	return dto4sneatai.ContextResponse{
 		Space:    dto4sneatai.SpaceInfo{ID: "s1", Timezone: "Europe/Dublin"},
 		Today:    "2026-09-07",
 		Weekday:  "mo",
 		Contacts: []ports.Contact{{ID: "v", Type: "person", Title: "Vasilisa"}},
-		Lists:    []ports.ListBrief{{ID: "buy!groceries", Title: "Groceries", Count: 2}},
+		Lists:    lists,
 	}, nil
 }
 

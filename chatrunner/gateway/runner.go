@@ -177,15 +177,45 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 	// open question, and that is the one thing the fast path must know
 	// before it may skip everything else.
 	history, draft := r.loadHistory(userCtx, request)
+
+	var sc dto4sneatai.ContextResponse
+	contextLoaded := false
+	loadContext := func() error {
+		if contextLoaded {
+			return nil
+		}
+		loaded, err := r.protocol.Context(userCtx, spaceReq)
+		if err != nil {
+			return fmt.Errorf("load context: %w", err)
+		}
+		sc, contextLoaded = loaded, true
+		return nil
+	}
+
 	if draft == nil {
-		if candidate := fastPath(request.Text); candidate != nil {
-			return r.runFastPath(userCtx, request, *candidate, started)
+		if match := fastPath(request.Text); match != nil {
+			ready := match.ListName == ""
+			if !ready {
+				// Naming a list is the one thing a pattern cannot settle on
+				// its own. Read the Space's lists -- still far cheaper than a
+				// model call -- and only take the shortcut on an exact,
+				// unambiguous match.
+				if err := loadContext(); err != nil {
+					return response, err
+				}
+				if listID, ok := matchList(sc.Lists, match.ListName); ok {
+					match.Semantic.Operations[0].ListID = listID
+					ready = true
+				}
+			}
+			if ready {
+				return r.runFastPath(userCtx, request, match.Semantic, started)
+			}
 		}
 	}
 
-	sc, err := r.protocol.Context(userCtx, spaceReq)
-	if err != nil {
-		return response, fmt.Errorf("load context: %w", err)
+	if err := loadContext(); err != nil {
+		return response, err
 	}
 	contextMS := time.Since(started).Milliseconds()
 

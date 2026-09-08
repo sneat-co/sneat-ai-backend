@@ -239,6 +239,26 @@ func expectItem(t *testing.T, s *sneat, titleRe *regexp.Regexp, wantDeadline str
 	return nil
 }
 
+// expectNoItems asserts the Space has no outstanding list items left at all,
+// which is what a committed `clear` of the only populated list must leave
+// behind. It reads through the same query the user would.
+func expectNoItems(t *testing.T, s *sneat) {
+	t.Helper()
+	q := s.Query(map[string]any{})
+	items, _ := q["items"].([]any)
+	if len(items) == 0 {
+		return
+	}
+	var titles []string
+	for _, raw := range items {
+		qi, _ := raw.(map[string]any)
+		item, _ := qi["item"].(map[string]any)
+		title, _ := item["title"].(string)
+		titles = append(titles, title)
+	}
+	t.Fatalf("clear left %d item(s) behind: %v", len(titles), titles)
+}
+
 // verifyLink asserts that the entity a Sneat deep link points at actually
 // exists in s: a /list/<type>/<id> link resolves to a list in Context()
 // (optionally containing an item matching itemTitleRe, when non-nil); a

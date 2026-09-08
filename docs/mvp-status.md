@@ -135,6 +135,15 @@ contact, quantity, date, conjunction or second clause goes to the model,
 because a wrong guess here is a wrong commit. An open draft disables the
 shortcut entirely: "buy milk" answering "which list?" means something else.
 
+Widened after the first cut: an optional trailing quantity (`buy milk 3l`,
+`buy milk 2 kg`, `купи молоко 1,5 л`), Russian verbs (`купи`, `купить`,
+`очисти`, `очистить`), and a named list (`clear toys`). A named list is the
+one case that still reads the Space -- far cheaper than a model call -- and
+only commits when the name resolves to exactly one list; an unknown or
+ambiguous name falls through to the model, reusing the context already read.
+A leading quantity (`buy 3 apples`) is deliberately not matched: telling a
+count from a product name before the noun is the judgement the model is for.
+
 `ChatUsage` reports where each turn went: `route` (`model` or `fastpath`),
 `contextMS` / `modelMS` / `actionMS` / `durationMS`, `inputTokens`,
 `outputTokens` and `costMicroUSD`.

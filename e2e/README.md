@@ -12,6 +12,13 @@ This is a **separate Go module** (`github.com/sneat-co/sneat-ai-backend/e2e`)
 because it depends on `chatwright.dev/runtime`, which the root module does
 not. It is not part of `go.work` and is not built by the root `go` CI job.
 
+The suite drives the **skill + CLI** path (a real model deciding what to
+send). The chat runner's deterministic fast path is a different code path and
+is covered by the root module's own tests
+(`chatrunner/gateway/fastpath_test.go` and
+`facade4sneatai/gateway_runner_test.go`), which assert that a fast-pathed
+turn reaches no provider at all.
+
 ## Running it
 
 Offline tests (`*_offline_test.go`, run in CI) need nothing beyond `go test`:

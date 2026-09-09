@@ -3,10 +3,10 @@ module github.com/sneat-co/sneat-ai-backend
 go 1.27.0
 
 require (
-	github.com/dal-go/dalgo v0.79.4
+	github.com/dal-go/dalgo v0.79.5
 	github.com/dal-go/record v0.1.3
-	github.com/sneat-co/sneat-core-modules v0.73.0
-	github.com/sneat-co/sneat-go-core v0.69.0
+	github.com/sneat-co/sneat-core-modules v0.75.2
+	github.com/sneat-co/sneat-go-core v0.70.1
 	github.com/strongo/validation v0.0.13
 )
 
@@ -18,10 +18,10 @@ require (
 	github.com/strongo/analytics v0.2.8 // indirect
 	github.com/strongo/decimal v0.1.2 // indirect
 	github.com/strongo/delaying v0.2.6 // indirect
-	github.com/strongo/logus v0.4.3 // indirect
+	github.com/strongo/logus v0.4.4 // indirect
 	github.com/strongo/random v0.0.2 // indirect
 	github.com/strongo/slice v0.3.10 // indirect
-	github.com/strongo/strongoapp v0.31.58 // indirect
+	github.com/strongo/strongoapp v0.31.59 // indirect
 	golang.org/x/sys v0.47.0 // indirect
 	golang.org/x/text v0.41.0 // indirect
 )

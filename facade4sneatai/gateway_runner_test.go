@@ -132,8 +132,10 @@ func TestFastPathTurnsCommitWithoutAModel(t *testing.T) {
 	if len(chatPorts.lists[semlint.DefaultListID].Items) != 0 {
 		t.Fatalf("clear left items behind: %+v", chatPorts.lists[semlint.DefaultListID].Items)
 	}
-	if !strings.Contains(cleared.Reply, "empty") {
-		t.Fatalf("reply: %q", cleared.Reply)
+	// The one irreversible action must say what it removed: the list is gone
+	// from the user's view, so the reply is all they have left of it.
+	if !strings.Contains(cleared.Reply, "empty") || !strings.Contains(cleared.Reply, "milk") {
+		t.Fatalf("reply must name the deleted items: %q", cleared.Reply)
 	}
 
 	// Clearing an already empty list is a satisfied request, not a failure.

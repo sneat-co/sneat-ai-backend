@@ -315,3 +315,68 @@ func TestRunTurnReportsWhereTheTimeWent(t *testing.T) {
 		t.Fatalf("phases %d+%d+%d exceed the total %d", usage.ContextMS, usage.ModelMS, usage.ActionMS, usage.DurationMS)
 	}
 }
+
+// A provider outage must not take chat down for everyone on the default.
+func TestRunTurnFallsBackToTheNextProvider(t *testing.T) {
+	answer := `{"semantic":{"kind":"buy","operations":[{"objects":[{"text":"milk","language":"en"}]}]},"language":"en"}`
+	newProtocol := func() *fakeProtocol {
+		return &fakeProtocol{
+			create: dto4sneatai.ActionResponse{ActionID: "act_1", Status: dbo4sneatai.StatusValidated, Validation: semlint.Validation{CanCommit: true}},
+			commit: dto4sneatai.CommitActionResponse{ActionID: "act_1", Status: dbo4sneatai.StatusCommitted, Reply: "Added milk"},
+		}
+	}
+	build := func(first, second *fakeClient) *Runner {
+		r := NewWithProviders([]Provider{
+			{ID: "zai", Client: first, DefaultModel: "glm-5.3-flash"},
+			{ID: "anthropic", Client: second, DefaultModel: "haiku"},
+		}, Options{})
+		return r
+	}
+
+	// Default turn: the first provider is out, the second answers, and the
+	// response attributes the answer to whoever actually produced it.
+	down := &fakeClient{err: errors.New("insufficient balance")}
+	up := &fakeClient{text: answer}
+	p := newProtocol()
+	r := build(down, up)
+	r.BindProtocol(p)
+	got, err := r.RunTurn(context.Background(), turn("Buy milk for Vasilisa"))
+	if err != nil {
+		t.Fatalf("a working fallback must answer the turn: %v", err)
+	}
+	if got.Provider != "anthropic" || got.Model != "test" {
+		t.Fatalf("the answer must name who served it: %+v", got)
+	}
+	if len(down.requests) != 1 || len(up.requests) != 1 {
+		t.Fatalf("attempts: first=%d second=%d", len(down.requests), len(up.requests))
+	}
+	// The fallback's own default model, not the dead provider's.
+	if up.requests[0].Model != "haiku" {
+		t.Fatalf("fallback model = %q", up.requests[0].Model)
+	}
+	if len(p.committed) != 1 || got.Usage.CostMicroUSD != 42 {
+		t.Fatalf("only the successful call counts: %+v", got.Usage)
+	}
+
+	// An explicit choice is honoured, including its failure: the message is
+	// never quietly sent to a vendor the caller did not pick.
+	down = &fakeClient{err: errors.New("insufficient balance")}
+	up = &fakeClient{text: answer}
+	r = build(down, up)
+	r.BindProtocol(newProtocol())
+	req := turn("Buy milk for Vasilisa")
+	req.Provider = "zai"
+	if _, err = r.RunTurn(context.Background(), req); err == nil {
+		t.Fatal("an explicitly chosen provider must fail visibly")
+	}
+	if len(up.requests) != 0 {
+		t.Fatalf("the unchosen provider was called %d time(s)", len(up.requests))
+	}
+
+	// Every provider down is still an error, not a silent empty reply.
+	r = build(&fakeClient{err: errors.New("down")}, &fakeClient{err: errors.New("also down")})
+	r.BindProtocol(newProtocol())
+	if _, err = r.RunTurn(context.Background(), turn("Buy milk for Vasilisa")); err == nil {
+		t.Fatal("all providers failing must return an error")
+	}
+}

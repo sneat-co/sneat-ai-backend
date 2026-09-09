@@ -221,21 +221,15 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 
 	prompt := buildPrompt(sc, request, history, draft)
 	modelStarted := time.Now()
-	completion, err := provider.Client.Complete(ctx, aigateway.Request{
-		Product:   r.opts.Product,
-		UserID:    request.UserID,
-		SpaceID:   request.SpaceID,
-		Purpose:   "chat-turn",
-		Model:     model,
-		System:    prompt.System,
-		Messages:  prompt.Messages,
-		MaxTokens: r.opts.MaxTokens,
-	})
+	completion, served, servedModel, err := r.complete(ctx, request, provider, model, prompt)
+	response.Provider, response.Model = served, servedModel
 	response.Usage = ports.ChatUsage{
 		Turns:        1,
 		Route:        RouteModel,
 		CostMicroUSD: completion.CostMicroUSD,
 		ContextMS:    contextMS,
+		// The whole time spent talking to providers, including an attempt
+		// that failed before a fallback answered: it is time the user waited.
 		ModelMS:      time.Since(modelStarted).Milliseconds(),
 		InputTokens:  completion.Usage.InputTokens,
 		OutputTokens: completion.Usage.OutputTokens,
@@ -273,6 +267,57 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 	response.Usage.ActionMS = time.Since(actionStarted).Milliseconds()
 	response.Usage.DurationMS = time.Since(started).Milliseconds()
 	return response, err
+}
+
+// complete calls the routed provider and, when the caller expressed no
+// preference, falls back to the next configured one. It returns the
+// completion together with the provider and model that actually served it,
+// so nothing downstream attributes an answer -- or its cost -- to a provider
+// that did not produce it.
+//
+// An explicit request.Provider is never overridden. Someone who chose a
+// vendor is entitled to have that choice fail visibly rather than have their
+// message quietly sent somewhere else.
+//
+// Any error triggers the fallback, including one the request itself caused.
+// aigateway.Client returns a bare error with no status, so a provider outage
+// and a malformed request are indistinguishable here; guessing from the
+// message text would be worse than the cost of being wrong, which is one
+// extra failed call on a request that was going to fail anyway. Not falling
+// back costs every default turn while a provider is down.
+func (r *Runner) complete(ctx context.Context, request ports.ChatTurnRequest, provider Provider, model string, prompt prompt) (aigateway.Response, string, string, error) {
+	attempts := []Provider{provider}
+	if request.Provider == "" {
+		for _, candidate := range r.providers {
+			if candidate.ID != provider.ID && candidate.Client != nil {
+				attempts = append(attempts, candidate)
+			}
+		}
+	}
+	var lastErr error
+	for _, attempt := range attempts {
+		// The chosen model belongs to the chosen provider: "glm-5.3-flash"
+		// means nothing to Anthropic, so a fallback uses its own default.
+		attemptModel := model
+		if attempt.ID != provider.ID {
+			attemptModel = attempt.DefaultModel
+		}
+		completion, err := attempt.Client.Complete(ctx, aigateway.Request{
+			Product:   r.opts.Product,
+			UserID:    request.UserID,
+			SpaceID:   request.SpaceID,
+			Purpose:   "chat-turn",
+			Model:     attemptModel,
+			System:    prompt.System,
+			Messages:  prompt.Messages,
+			MaxTokens: r.opts.MaxTokens,
+		})
+		if err == nil {
+			return completion, attempt.ID, attemptModel, nil
+		}
+		lastErr = err
+	}
+	return aigateway.Response{}, provider.ID, model, lastErr
 }
 
 // runFastPath answers a turn a deterministic pattern already understood.

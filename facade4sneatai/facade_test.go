@@ -498,3 +498,21 @@ func TestSendMessage_RunnerError_DoesNotPersistAssistantMessage(t *testing.T) {
 		t.Fatal("expected the runner's error to propagate")
 	}
 }
+
+func TestNamesWithOverflow(t *testing.T) {
+	names := []string{"milk", "bread", "eggs", "cheese", "apples", "tea"}
+	if got := namesWithOverflow("en", names[:3], clearNamesShown); len(got) != 3 || got[2] != "eggs" {
+		t.Fatalf("a short list is listed in full: %v", got)
+	}
+	got := namesWithOverflow("en", names, clearNamesShown)
+	if len(got) != clearNamesShown+1 || got[clearNamesShown] != "2 more" {
+		t.Fatalf("overflow: %v", got)
+	}
+	if ru := namesWithOverflow("ru", names, clearNamesShown); ru[clearNamesShown] != "ещё 2" {
+		t.Fatalf("overflow must be localized: %v", ru)
+	}
+	// Exactly at the cap counts nothing, rather than saying "0 more".
+	if at := namesWithOverflow("en", names[:clearNamesShown], clearNamesShown); len(at) != clearNamesShown {
+		t.Fatalf("at the cap: %v", at)
+	}
+}

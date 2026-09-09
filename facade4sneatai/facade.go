@@ -546,10 +546,15 @@ func (f *Facade) performCommit(ctx facade.ContextWithUser, sc *spaceCtx, dbo *db
 		if err != nil {
 			return result, fmt.Errorf("clear list %s: %w", listID, err)
 		}
+		names := make([]string, 0, len(removed))
 		for _, it := range removed {
 			result.Entities = append(result.Entities, dbo4sneatai.EntityRef{Extension: "listus", Collection: listID, ID: it.ID, Title: it.Title, Op: "deleted", Link: link})
+			names = append(names, it.Title)
 		}
-		result.Summary = i18n4sneatai.T(lang, "done.clear", title)
+		// Clearing a list is the only thing here that cannot be undone, so
+		// the reply says what went. The full set stays in the action record;
+		// this is the readable head of it.
+		result.Summary = i18n4sneatai.T(lang, "done.clear", title, i18n4sneatai.Join(lang, namesWithOverflow(lang, names, clearNamesShown)))
 		appendUnique(&result.Links, link)
 	case actionspec.KindSchedule:
 		if f.ports.Calendar == nil {
@@ -835,6 +840,20 @@ func toResponse(id string, dbo *dbo4sneatai.ActionDbo) dto4sneatai.ActionRespons
 		r.Validation = *dbo.Validation
 	}
 	return r
+}
+
+// clearNamesShown is how many deleted item titles a reply lists before it
+// starts counting. Enough to recognise the list, short enough to read.
+const clearNamesShown = 4
+
+// namesWithOverflow keeps the first n names and replaces the rest with a
+// localized "N more", so a cleared list of forty items still produces a
+// sentence.
+func namesWithOverflow(lang string, names []string, n int) []string {
+	if len(names) <= n {
+		return names
+	}
+	return append(append([]string{}, names[:n]...), i18n4sneatai.T(lang, "done.clear.more", len(names)-n))
 }
 
 func appendUnique(list *[]string, s string) {

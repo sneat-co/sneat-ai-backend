@@ -70,3 +70,16 @@ GOPRIVATE=github.com/sneat-co go test ./...
 ```
 
 See `docs/mvp-part-2.md` for what was deliberately deferred and why.
+
+### Releases are cut by CI — do not tag by hand
+
+Merging to `main` runs the shared `strongo/cicd` workflow, whose **Bump
+version** job reads the conventional commits since the last tag and pushes
+the next `vX.Y.Z` itself. `feat:` cuts a minor, `fix:` a patch. Nothing else
+is needed to publish a version for sneat-go to bump to.
+
+Tagging by hand collides with it. Both v0.8.0 and v0.9.0 were created
+manually and CI then cut v0.8.1 and v0.9.1 at the *same commit*, because the
+version it wanted was already taken — leaving two labels for one tree and a
+tag history that no longer says when anything shipped. If a release is
+needed, merge; if the version looks wrong, fix the commit type, not the tag.

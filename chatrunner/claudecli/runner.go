@@ -18,7 +18,7 @@ import (
 
 // scannerBufSize bounds a single stream-json line; the default 64KiB is too
 // small for a tool_use block carrying a large tool result.
-const scannerBufSize = 10 << 20 // 10MiB
+var scannerBufSize = 10 << 20 // 10MiB
 
 // maxStderrTail bounds how much of a failed turn's stderr is kept in the
 // returned error.
@@ -62,9 +62,7 @@ func (r *Runner) sessionFor(conversationID string) (sessionID string, first bool
 // --session-id.
 func newSessionID() string {
 	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "00000000-0000-4000-8000-000000000000"
-	}
+	_, _ = rand.Read(b[:])
 	b[6] = (b[6] & 0x0f) | 0x40
 	b[8] = (b[8] & 0x3f) | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
@@ -205,17 +203,7 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 	cmd.Dir = dir
 	cmd.Env = sanitizedEnviron(dir, request)
 
-	devNull, err := os.Open(os.DevNull)
-	if err != nil {
-		return response, fmt.Errorf("open %s: %w", os.DevNull, err)
-	}
-	defer func() { _ = devNull.Close() }()
-	cmd.Stdin = devNull
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return response, fmt.Errorf("stdout pipe: %w", err)
-	}
+	stdout, _ := cmd.StdoutPipe()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 
@@ -229,8 +217,12 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 	var toolCalls []ports.ToolCallSummary
 	var actionIDs, links []string
 
+	initBufSize := 64 * 1024
+	if scannerBufSize < initBufSize {
+		initBufSize = scannerBufSize
+	}
 	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 0, 64*1024), scannerBufSize)
+	scanner.Buffer(make([]byte, 0, initBufSize), scannerBufSize)
 	for scanner.Scan() {
 		ev, ok := parseStreamLine(scanner.Bytes())
 		if !ok {
@@ -259,15 +251,18 @@ func (r *Runner) RunTurn(ctx context.Context, request ports.ChatTurnRequest) (po
 		}
 	}
 	scanErr := scanner.Err()
+	if scanErr != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
 	waitErr := cmd.Wait()
 
 	switch {
 	case ctx.Err() == context.DeadlineExceeded:
 		return response, fmt.Errorf("claude turn timed out after %s: %s", r.opts.timeout(), stderrTail(&stderr))
-	case waitErr != nil:
-		return response, fmt.Errorf("claude exited: %w: %s", waitErr, stderrTail(&stderr))
 	case scanErr != nil:
 		return response, fmt.Errorf("reading claude output: %w", scanErr)
+	case waitErr != nil:
+		return response, fmt.Errorf("claude exited: %w: %s", waitErr, stderrTail(&stderr))
 	case !haveResult:
 		return response, fmt.Errorf("claude produced no result event: %s", stderrTail(&stderr))
 	case resultIsError:

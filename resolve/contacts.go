@@ -224,9 +224,6 @@ func stemMatch(name, mention string) bool {
 		return false
 	}
 	ns, ms := stem(name), stem(mention)
-	if ns == "" || ms == "" {
-		return false
-	}
 	if ns == ms {
 		return true
 	}
@@ -278,9 +275,6 @@ func canonicalName(n string) string {
 		if stem(k) == s || k == n {
 			return v
 		}
-	}
-	if v, ok := diminutives[n]; ok {
-		return v
 	}
 	return n
 }

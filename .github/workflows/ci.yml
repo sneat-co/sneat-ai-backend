@@ -13,10 +13,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  coverage:
+    name: 100% statement coverage
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      GOPRIVATE: github.com/sneat-co
+    steps:
+      - uses: actions/checkout@v4
+      - name: Authenticate private Go modules
+        env:
+          GH_TOKEN: ${{ secrets.SNEAT_CI_READWRITE_TOKEN }}
+        run: git config --global url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf "https://github.com/"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Verify 100% statement coverage
+        run: |
+          go test -race -count=1 -coverprofile=cover.out ./...
+          awk 'NR>1 && $NF==0 {print; bad=1} END{exit bad}' cover.out
+      - name: Verify module files are tidy
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+
   # Reusable Go workflow shared with sneat-go and the extension backends. It
   # lints, vets, tests (with coverage) and, on a push to main, auto-cuts the
   # next vX.Y.Z tag from conventional commits so sneat-go can bump this module.
   go:
+    needs: [coverage]
     uses: strongo/cicd/.github/workflows/workflow.yml@main
     permissions:
       contents: write

@@ -82,7 +82,7 @@ echo "{\"type\":\"result\",\"is_error\":false,\"result\":\"$result\",\"num_turns
 
 func TestRunTurn_CollectsToolCallsActionIDsAndLinks(t *testing.T) {
 	script := `
-echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"sneat action commit --id act_ab12cd34"}}]}}'
+echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Check https://sneat.app/extra"},{"type":"tool_use","name":"Bash","input":{"command":"sneat action commit --id act_ab12cd34"}}]}}'
 echo '{"type":"result","is_error":false,"result":"Done. See https://sneat.app/space/fam1/list/buy!groceries.","num_turns":2,"total_cost_usd":0.05,"duration_ms":900}'
 `
 	bin := writeFakeClaude(t, script)
@@ -98,7 +98,7 @@ echo '{"type":"result","is_error":false,"result":"Done. See https://sneat.app/sp
 	if len(resp.ActionIDs) != 1 || resp.ActionIDs[0] != "act_ab12cd34" {
 		t.Fatalf("unexpected action ids: %+v", resp.ActionIDs)
 	}
-	if len(resp.Links) != 1 || resp.Links[0] != "https://sneat.app/space/fam1/list/buy!groceries" {
+	if len(resp.Links) != 2 || resp.Links[0] != "https://sneat.app/extra" || resp.Links[1] != "https://sneat.app/space/fam1/list/buy!groceries" {
 		t.Fatalf("unexpected links: %+v", resp.Links)
 	}
 }
@@ -189,3 +189,147 @@ func TestModelForAndCatalog(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestRunnerEdgeCases(t *testing.T) {
+	// ChatProviders with default model
+	rEmpty := New(Options{})
+	providers := rEmpty.ChatProviders()
+	if providers[0].DefaultModel != "haiku" {
+		t.Fatalf("expected haiku, got %s", providers[0].DefaultModel)
+	}
+
+	// sanitizeForPath
+	if s := sanitizeForPath(""); s != "default" {
+		t.Fatalf("expected default, got %s", s)
+	}
+	if s := sanitizeForPath("a!b@c#d"); s != "a_b_c_d" {
+		t.Fatalf("expected a_b_c_d, got %s", s)
+	}
+
+	// buildArgs with Model, PluginDir, SystemPrompt
+	rCustom := New(Options{
+		PluginDir:    "/plugins/sneat",
+		SystemPrompt: "Always be helpful",
+	})
+	args := rCustom.buildArgs("sess1", false, ports.ChatTurnRequest{
+		Text:  "hi",
+		Model: "sonnet",
+	})
+	argsStr := strings.Join(args, " ")
+	if !strings.Contains(argsStr, "--model sonnet") ||
+		!strings.Contains(argsStr, "--plugin-dir /plugins/sneat") ||
+		!strings.Contains(argsStr, "--append-system-prompt Always be helpful") ||
+		!strings.Contains(argsStr, "--resume sess1") {
+		t.Fatalf("unexpected args: %v", args)
+	}
+
+	// sanitizedEnviron filters CLAUDE*
+	t.Setenv("CLAUDE_TEST_SECRET", "supersecret")
+	env := sanitizedEnviron(t.TempDir(), ports.ChatTurnRequest{Token: "t"})
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "CLAUDE") {
+			t.Fatalf("found CLAUDE var in sanitized env: %s", kv)
+		}
+	}
+
+	// workDir with empty WorkDirRoot (defaults to os.TempDir())
+	dir, err := rEmpty.workDir(ports.ChatTurnRequest{ConversationID: "conv_test_empty_root", SpaceID: "sp1"})
+	if err != nil {
+		t.Fatalf("workDir empty root: %v", err)
+	}
+	if !strings.Contains(dir, os.TempDir()) {
+		t.Fatalf("expected dir to be under os.TempDir(), got %s", dir)
+	}
+
+	// workDir error when MkdirAll fails
+	fileAsRoot := filepath.Join(t.TempDir(), "notadir")
+	if err := os.WriteFile(fileAsRoot, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rBadRoot := New(Options{WorkDirRoot: fileAsRoot})
+	if _, err := rBadRoot.workDir(ports.ChatTurnRequest{ConversationID: "c1"}); err == nil {
+		t.Fatal("expected workDir error when root is a file")
+	}
+
+	// workDir error when WriteFile fails
+	roRoot := t.TempDir()
+	readOnlyDir := filepath.Join(roRoot, "sneatai-chat", "conv_ro")
+	if err := os.MkdirAll(readOnlyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(readOnlyDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(readOnlyDir, 0o755) }()
+	rRO := New(Options{WorkDirRoot: roRoot})
+	if _, err := rRO.workDir(ports.ChatTurnRequest{ConversationID: "conv_ro", SpaceID: "sp1"}); err == nil {
+		t.Fatal("expected workDir error when directory is read-only")
+	}
+
+	// RunTurn when workDir fails
+	if _, err := rBadRoot.RunTurn(context.Background(), ports.ChatTurnRequest{ConversationID: "c1"}); err == nil {
+		t.Fatal("expected RunTurn error when workDir fails")
+	}
+
+	// RunTurn when binary does not exist (cmd.Start failure)
+	rBadBin := New(Options{Binary: "/path/to/nonexistent/claude/bin", WorkDirRoot: t.TempDir()})
+	if _, err := rBadBin.RunTurn(context.Background(), ports.ChatTurnRequest{ConversationID: "c2"}); err == nil {
+		t.Fatal("expected error for nonexistent binary")
+	}
+
+	// RunTurn with non-JSON line + sneat action add tool call
+	script := `
+echo "regular logging not json"
+echo '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"sneat action add --id act_added99"}}]}}'
+echo '{"type":"result","is_error":false,"result":"Done","num_turns":1,"total_cost_usd":0.01,"duration_ms":10}'
+`
+	bin := writeFakeClaude(t, script)
+	rStream := New(Options{Binary: bin, WorkDirRoot: t.TempDir(), Timeout: 5 * time.Second})
+	resp, err := rStream.RunTurn(context.Background(), ports.ChatTurnRequest{ConversationID: "c3", Text: "add"})
+	if err != nil {
+		t.Fatalf("RunTurn: %v", err)
+	}
+	if len(resp.ActionIDs) != 1 || resp.ActionIDs[0] != "act_added99" {
+		t.Fatalf("expected act_added99, got %v", resp.ActionIDs)
+	}
+
+	// RunTurn with timeout
+	scriptTimeout := `sleep 2; echo '{"type":"result","is_error":false,"result":"late"}'`
+	binTimeout := writeFakeClaude(t, scriptTimeout)
+	rTimeout := New(Options{Binary: binTimeout, WorkDirRoot: t.TempDir(), Timeout: 50 * time.Millisecond})
+	if _, err := rTimeout.RunTurn(context.Background(), ports.ChatTurnRequest{ConversationID: "c4", Text: "slow"}); err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Fatalf("expected timeout error, got %v", err)
+	}
+
+	// RunTurn when no result event is produced
+	scriptNoResult := `echo "just output without result event"`
+	binNoResult := writeFakeClaude(t, scriptNoResult)
+	rNoResult := New(Options{Binary: binNoResult, WorkDirRoot: t.TempDir(), Timeout: 5 * time.Second})
+	if _, err := rNoResult.RunTurn(context.Background(), ports.ChatTurnRequest{ConversationID: "c5", Text: "no-result"}); err == nil || !strings.Contains(err.Error(), "no result event") {
+		t.Fatalf("expected no result event error, got %v", err)
+	}
+
+	// Stderr truncation when stderr > 4096 bytes
+	scriptLargeStderr := `
+python3 -c "import sys; sys.stderr.write('E' * 5000)"
+exit 1
+`
+	binLargeStderr := writeFakeClaude(t, scriptLargeStderr)
+	rStderr := New(Options{Binary: binLargeStderr, WorkDirRoot: t.TempDir(), Timeout: 5 * time.Second})
+	if _, err := rStderr.RunTurn(context.Background(), ports.ChatTurnRequest{ConversationID: "c6", Text: "fail"}); err == nil || !strings.Contains(err.Error(), "…(truncated)…") {
+		t.Fatalf("expected truncated stderr in error, got %v", err)
+	}
+
+	// Scan error when line exceeds scanner buffer size
+	origBufSize := scannerBufSize
+	scannerBufSize = 16
+	defer func() { scannerBufSize = origBufSize }()
+
+	scriptLongLine := `echo "this string is much longer than 16 bytes"`
+	binLongLine := writeFakeClaude(t, scriptLongLine)
+	rLong := New(Options{Binary: binLongLine, WorkDirRoot: t.TempDir(), Timeout: 5 * time.Second})
+	if _, err := rLong.RunTurn(context.Background(), ports.ChatTurnRequest{ConversationID: "c7", Text: "long"}); err == nil || !strings.Contains(err.Error(), "reading claude output") {
+		t.Fatalf("expected reading claude output error, got %v", err)
+	}
+}
+

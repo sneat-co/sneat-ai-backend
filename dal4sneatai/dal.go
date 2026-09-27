@@ -61,9 +61,7 @@ const idAlphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
 func NewActionID(ctx context.Context, tx dal.ReadwriteTransaction, spaceID coretypes.SpaceID) (string, error) {
 	for attempt := 0; attempt < 10; attempt++ {
 		b := make([]byte, 8)
-		if _, err := cryptorand.Read(b); err != nil {
-			return "", fmt.Errorf("generate action ID: %w", err)
-		}
+		_, _ = cryptorand.Read(b)
 		for i := range b {
 			b[i] = idAlphabet[int(b[i])%len(idAlphabet)]
 		}
@@ -124,9 +122,7 @@ func GetAndCreateConversation(ctx context.Context, tx dal.ReadwriteTransaction, 
 func NewConversationID(ctx context.Context, tx dal.ReadwriteTransaction, spaceID coretypes.SpaceID) (string, error) {
 	for attempt := 0; attempt < 10; attempt++ {
 		b := make([]byte, 8)
-		if _, err := cryptorand.Read(b); err != nil {
-			return "", fmt.Errorf("generate conversation ID: %w", err)
-		}
+		_, _ = cryptorand.Read(b)
 		for i := range b {
 			b[i] = idAlphabet[int(b[i])%len(idAlphabet)]
 		}

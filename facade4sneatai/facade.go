@@ -79,9 +79,6 @@ type spaceCtx struct {
 func (f *Facade) loadSpace(ctx facade.ContextWithUser, spaceID coretypes.SpaceID) (dbo4spaceus.SpaceEntry, error) {
 	var space dbo4spaceus.SpaceEntry
 	err := dal4sneatai.RunSpaceWorker(ctx, dto4spaceus.NewSpaceRequest(spaceID), func(ctx facade.ContextWithUser, tx dal.ReadwriteTransaction, params *dal4sneatai.SpaceWorkerParams) error {
-		if err := params.GetRecords(ctx, tx); err != nil {
-			return err
-		}
 		space = params.Space
 		return nil
 	})

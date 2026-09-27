@@ -1,55 +1,55 @@
 package claudecli
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
-func TestExtractActionIDs(t *testing.T) {
-	text := "Committed act_7f3k9m2x and also act_7f3k9m2x again, plus act_ab12cd34."
-	got := extractActionIDs(text)
-	if len(got) != 2 {
-		t.Fatalf("expected 2 unique ids, got %v", got)
+func TestParseStreamLineAndToolCalls(t *testing.T) {
+	// Empty line
+	if _, ok := parseStreamLine([]byte("  \n ")); ok {
+		t.Fatal("expected ok=false for empty line")
 	}
-	if got[0] != "act_7f3k9m2x" || got[1] != "act_ab12cd34" {
-		t.Fatalf("unexpected ids: %v", got)
+	// Invalid JSON
+	if _, ok := parseStreamLine([]byte("{bad")); ok {
+		t.Fatal("expected ok=false for bad json")
 	}
-}
+	// Missing type
+	if _, ok := parseStreamLine([]byte("{}")); ok {
+		t.Fatal("expected ok=false for missing type")
+	}
+	// Valid event
+	ev, ok := parseStreamLine([]byte(`{"type":"assistant"}`))
+	if !ok || ev.Type != "assistant" {
+		t.Fatalf("unexpected: %v, ok=%v", ev, ok)
+	}
 
-func TestExtractLinks(t *testing.T) {
-	text := "See https://sneat.app/space/fam1/list/buy!groceries. Also (https://sneat.app/space/fam1/happening/h1)."
-	got := extractLinks(text)
-	if len(got) != 2 {
-		t.Fatalf("expected 2 links, got %v", got)
+	// toolCallsFrom
+	if got := toolCallsFrom(nil); got != nil {
+		t.Fatalf("expected nil for nil msg, got %v", got)
 	}
-	if got[0] != "https://sneat.app/space/fam1/list/buy!groceries" {
-		t.Fatalf("trailing punctuation not trimmed: %q", got[0])
+	msg := &streamMessage{
+		Content: []streamContentBlock{
+			{Type: "text", Text: "hi"},
+			{Type: "tool_use", Name: "Bash"},
+		},
 	}
-	if got[1] != "https://sneat.app/space/fam1/happening/h1" {
-		t.Fatalf("trailing paren not trimmed: %q", got[1])
-	}
-}
-
-func TestParseStreamLine(t *testing.T) {
-	if _, ok := parseStreamLine([]byte("")); ok {
-		t.Fatal("expected blank line to be rejected")
-	}
-	if _, ok := parseStreamLine([]byte("not json")); ok {
-		t.Fatal("expected non-JSON line to be rejected")
-	}
-	ev, ok := parseStreamLine([]byte(`{"type":"result","result":"hi","num_turns":2}`))
-	if !ok {
-		t.Fatal("expected a valid result event to parse")
-	}
-	if ev.Result != "hi" || ev.NumTurns != 2 {
-		t.Fatalf("unexpected event: %+v", ev)
-	}
-}
-
-func TestToolCallsFrom(t *testing.T) {
-	msg := &streamMessage{Content: []streamContentBlock{
-		{Type: "text", Text: "thinking"},
-		{Type: "tool_use", Name: "Bash", Input: map[string]any{"command": "sneat action commit --id act_x"}},
-	}}
 	calls := toolCallsFrom(msg)
 	if len(calls) != 1 || calls[0].Name != "Bash" {
 		t.Fatalf("unexpected calls: %+v", calls)
+	}
+
+	// contentTexts
+	if got := (*streamMessage)(nil).contentTexts(); got != nil {
+		t.Fatalf("expected nil for nil streamMessage, got %v", got)
+	}
+	texts := msg.contentTexts()
+	if !reflect.DeepEqual(texts, []string{"hi"}) {
+		t.Fatalf("unexpected contentTexts: %v", texts)
+	}
+
+	// uniqueMatches
+	if got := uniqueMatches(nil); got != nil {
+		t.Fatalf("expected nil for empty uniqueMatches, got %v", got)
 	}
 }

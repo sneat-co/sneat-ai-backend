@@ -14,8 +14,10 @@ import (
 	"errors"
 	"fmt"
 	dalrecord "github.com/dal-go/record"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dal-go/dalgo/dal"
 	"github.com/sneat-co/sneat-ai-backend/actionspec"
@@ -497,6 +499,7 @@ func (f *Facade) performCommit(ctx facade.ContextWithUser, sc *spaceCtx, dbo *db
 		if f.ports.Lists == nil {
 			return result, errors.New("lists port is not configured")
 		}
+		var summaries []string
 		for _, op := range s.Operations {
 			var inputs []ports.ListItemInput
 			for _, o := range op.Objects {
@@ -511,7 +514,17 @@ func (f *Facade) performCommit(ctx facade.ContextWithUser, sc *spaceCtx, dbo *db
 				result.Entities = append(result.Entities, dbo4sneatai.EntityRef{Extension: "listus", Collection: op.ListID, ID: it.ID, Title: it.Title, Op: "created", Link: link})
 			}
 			appendUnique(&result.Links, link)
+			added := make([]string, 0, len(inputs))
+			for _, in := range inputs {
+				added = append(added, in.Title)
+			}
+			list, err := f.ports.Lists.GetList(ctx, userID, spaceID, op.ListID)
+			if err != nil {
+				return result, fmt.Errorf("read list %s: %w", op.ListID, err)
+			}
+			summaries = append(summaries, buyDoneSummary(lang, op.ListID, list, added))
 		}
+		result.Summary = strings.Join(summaries, "\n\n")
 	case actionspec.KindClear:
 		if f.ports.Lists == nil {
 			return result, errors.New("lists port is not configured")
@@ -837,6 +850,80 @@ func toResponse(id string, dbo *dbo4sneatai.ActionDbo) dto4sneatai.ActionRespons
 		r.Validation = *dbo.Validation
 	}
 	return r
+}
+
+// recentToBuyShown is how many still-to-buy items a buy reply lists.
+const recentToBuyShown = 3
+
+// buyDoneSummary confirms what was added and lists the last few to-buy items.
+func buyDoneSummary(lang, listID string, list *ports.List, added []string) string {
+	title := buyListLabel(listID, list)
+	key := "done.buy"
+	if len(added) != 1 {
+		key = "done.buy.many"
+	}
+	named := make([]string, len(added))
+	for i, name := range added {
+		named[i] = sentenceCase(name)
+	}
+	summary := i18n4sneatai.T(lang, key, i18n4sneatai.Join(lang, named), title)
+	if list == nil {
+		return summary
+	}
+	var active []ports.ListItem
+	for _, it := range list.Items {
+		if !it.Done && strings.TrimSpace(it.Title) != "" {
+			active = append(active, it)
+		}
+	}
+	if len(active) > recentToBuyShown {
+		active = active[len(active)-recentToBuyShown:]
+	}
+	if len(active) == 0 {
+		return summary
+	}
+	lines := make([]string, len(active))
+	for i, it := range active {
+		lines[i] = "- " + formatBuyItem(it)
+	}
+	return summary + "\n" + i18n4sneatai.T(lang, "done.buy.recent", strings.Join(lines, "\n"))
+}
+
+func buyListLabel(listID string, list *ports.List) string {
+	title := ""
+	if list != nil {
+		title = strings.TrimSpace(list.Title)
+	}
+	if title == "" || title == listID {
+		if i := strings.Index(listID, "!"); i > 0 && i < len(listID)-1 {
+			title = listID[i+1:]
+		} else {
+			title = listID
+		}
+	}
+	return strings.ToLower(title)
+}
+
+func formatBuyItem(it ports.ListItem) string {
+	title := strings.TrimSpace(it.Title)
+	if it.Quantity <= 0 {
+		return title
+	}
+	qty := strconv.FormatFloat(it.Quantity, 'f', -1, 64)
+	if unit := strings.TrimSpace(it.Unit); unit != "" {
+		return title + " — " + qty + unit
+	}
+	return title + " — " + qty
+}
+
+func sentenceCase(s string) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) == 0 {
+		return s
+	}
+	r[0] = unicode.ToUpper(r[0])
+	return string(r)
 }
 
 // clearNamesShown is how many deleted item titles a reply lists before it

@@ -202,6 +202,9 @@ func TestBuyProgressiveThenCommitIdempotent(t *testing.T) {
 	if committed.Result.Links[0] != "https://sneat.app/space/family/fam1/list/buy/groceries" {
 		t.Fatal(committed.Result.Links)
 	}
+	if committed.Result.Summary != "Shoes for Vasilisa has been added to the groceries to-buy list.\nLast to buy:\n- shoes for Vasilisa" {
+		t.Fatalf("summary: %q", committed.Result.Summary)
+	}
 	again, err := f.CommitAction(ctx, req)
 	if err != nil || !again.Idempotent || len(p.lists["buy!groceries"].Items) != 1 {
 		t.Fatalf("%v %+v", err, again)

@@ -11,7 +11,7 @@
 package actionspec
 
 import (
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 )
@@ -233,9 +233,7 @@ type Birthday struct {
 // model drift surfaces as an error instead of silently dropped data.
 func ParseSemantic(data []byte) (Semantic, error) {
 	var s Semantic
-	dec := json.NewDecoder(strings.NewReader(string(data)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&s); err != nil {
+	if err := json.Unmarshal(data, &s, json.RejectUnknownMembers(true)); err != nil {
 		return Semantic{}, fmt.Errorf("semantic JSON is not valid: %w", err)
 	}
 	return s, nil

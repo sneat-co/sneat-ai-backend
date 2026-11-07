@@ -3,7 +3,7 @@ package api4sneatai
 import (
 	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -173,7 +173,7 @@ func TestChatSend_HappyPath_ReturnsReplyAndForwardsBearer(t *testing.T) {
 		t.Fatalf("status = %d", resp.StatusCode)
 	}
 	var out dto4sneatai.ChatSendResponse
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.UnmarshalRead(resp.Body, &out); err != nil {
 		t.Fatal(err)
 	}
 	if out.Reply != "Added shoes." {
@@ -228,7 +228,7 @@ func TestConversation_ReturnsPersistedMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sent dto4sneatai.ChatSendResponse
-	_ = json.NewDecoder(resp.Body).Decode(&sent)
+	_ = json.UnmarshalRead(resp.Body, &sent)
 	_ = resp.Body.Close()
 
 	getReq, _ := http.NewRequest(http.MethodGet, srv.URL+PathConversation+"?spaceID=fam1&conversationID="+sent.ConversationID, nil)
@@ -242,7 +242,7 @@ func TestConversation_ReturnsPersistedMessages(t *testing.T) {
 		t.Fatalf("status = %d", getResp.StatusCode)
 	}
 	var conv dto4sneatai.GetConversationResponse
-	if err := json.NewDecoder(getResp.Body).Decode(&conv); err != nil {
+	if err := json.UnmarshalRead(getResp.Body, &conv); err != nil {
 		t.Fatal(err)
 	}
 	if len(conv.Messages) != 2 {
@@ -277,7 +277,7 @@ func TestRoutes_ActionLifecycle(t *testing.T) {
 		t.Fatalf("expected 201, got %d", resp.StatusCode)
 	}
 	var created dto4sneatai.ActionResponse
-	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+	if err := json.UnmarshalRead(resp.Body, &created); err != nil {
 		t.Fatal(err)
 	}
 	actionID := created.ActionID

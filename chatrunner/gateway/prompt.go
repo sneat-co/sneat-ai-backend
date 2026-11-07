@@ -1,7 +1,8 @@
 package gateway
 
 import (
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -154,7 +155,7 @@ func parseOutput(text string) (output, error) {
 	}
 	if out.Semantic == nil && out.Query == nil && strings.TrimSpace(out.Reply) == "" {
 		// Bare Semantic object?
-		var probe map[string]json.RawMessage
+		var probe map[string]jsontext.Value
 		if json.Unmarshal([]byte(text), &probe) == nil && hasAny(probe, "kind", "operations", "schedule", "birthday") {
 			delete(probe, "language")
 			raw, _ := json.Marshal(probe)
@@ -176,7 +177,7 @@ func parseOutput(text string) (output, error) {
 	return out, nil
 }
 
-func hasAny(m map[string]json.RawMessage, keys ...string) bool {
+func hasAny(m map[string]jsontext.Value, keys ...string) bool {
 	for _, k := range keys {
 		if _, ok := m[k]; ok {
 			return true

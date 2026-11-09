@@ -1,5 +1,7 @@
 chatwright.dev/runtime v0.8.0 h1:c0DcEmrw+dIxeI33+xDSbiqyc5oXq5xMQ34A2WE2zKY=
 chatwright.dev/runtime v0.8.0/go.mod h1:6/mFUDC9D6x1gWS4j4W3CCKBsyfe4DArA0XozWGxat4=
+chatwright.dev/runtime v0.10.0 h1:7IHEh2hsZfEsCoZC07D9mI2q9NA7PDCtBbJcNbUNR1k=
+chatwright.dev/runtime v0.10.0/go.mod h1:mL+0H7BY2/7ZaUwEuBa23Y+70KXKccQENCxscRWndCE=
 github.com/bots-go-framework/bots-api-telegram v0.15.5 h1:CfLOIKkKSKzK1tOPsdDtyWhi41aLvdlsAFET7uR3V3Y=
 github.com/bots-go-framework/bots-api-telegram v0.15.5/go.mod h1:51ny2qWsSh9wz5fu0yytw/rd9N6f9h7tGn1il4rPeh8=
 github.com/bots-go-framework/bots-api-whatsapp v0.3.1 h1:yzMFz4wdWwDf3hi1rQ7uloiTiajt49YGYYmbzgDUjVQ=

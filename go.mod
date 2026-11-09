@@ -3,7 +3,7 @@ module github.com/sneat-co/sneat-ai-backend
 go 1.27.0
 
 require (
-	github.com/dal-go/dalgo v0.95.5
+	github.com/dal-go/dalgo v0.102.1
 	github.com/dal-go/record v0.1.5
 	github.com/sneat-co/sneat-core-modules v0.75.2
 	github.com/sneat-co/sneat-go-core v0.74.1

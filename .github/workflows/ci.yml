@@ -21,12 +21,12 @@ jobs:
     env:
       GOPRIVATE: github.com/sneat-co
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Authenticate private Go modules
         env:
           GH_TOKEN: ${{ secrets.SNEAT_CI_READWRITE_TOKEN }}
         run: git config --global url."https://x-access-token:${GH_TOKEN}@github.com/".insteadOf "https://github.com/"
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
@@ -67,8 +67,8 @@ jobs:
       run:
         working-directory: e2e
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: e2e/go.mod
       - run: go build ./...

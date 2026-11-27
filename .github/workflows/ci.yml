@@ -52,6 +52,12 @@ jobs:
     with:
       GOPRIVATE: github.com/sneat-co
       goprivate_git_host: github.com/sneat-co
+      allowed_imports: |
+        # Existing direct imports of the in-memory DALgo adapter, allowed per package
+        # so a new one still fails (strongo/cicd forbidden_imports).
+        github.com/sneat-co/sneat-ai-backend/api4sneatai github.com/dal-go/dalgo/adapters/dalgo2memory
+        github.com/sneat-co/sneat-ai-backend/dal4sneatai github.com/dal-go/dalgo/adapters/dalgo2memory
+        github.com/sneat-co/sneat-ai-backend/facade4sneatai github.com/dal-go/dalgo/adapters/dalgo2memory
 
   # e2e/ is a separate Go module (chatwright.dev/runtime is not a dependency
   # of the root module) so it is not covered by the `go` job above. This job

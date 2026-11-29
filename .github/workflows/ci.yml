@@ -15,7 +15,7 @@ concurrency:
 jobs:
   coverage:
     name: 100% statement coverage
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event.repository.private && vars.CI_RUNS_ON) || '"ubuntu-latest"') }}
     permissions:
       contents: read
     env:
@@ -61,7 +61,7 @@ jobs:
   # sneat CLI and costs real API usage; it is intentionally kept out of CI —
   # run it locally, see e2e/README.md.
   e2e-offline:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON((github.event.repository.private && vars.CI_RUNS_ON) || '"ubuntu-latest"') }}
     defaults:
       run:
         working-directory: e2e

@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/sneat-co/sneat-ai-backend/actionspec"
 	"github.com/sneat-co/sneat-ai-backend/dbo4sneatai"
@@ -19,6 +18,7 @@ import (
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/facade"
 	"github.com/sneat-co/sneat-go-core/models/dbmodels"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
 
 const (
@@ -150,7 +150,7 @@ func (p *fakePorts) AdjustOccurrence(_ context.Context, _, _, happeningID, slotI
 
 func setup(t *testing.T) (facade.ContextWithUser, *Facade, *fakePorts) {
 	t.Helper()
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	facade.SetDefaultSneatDBProvider(func(context.Context) (dal.DB, error) { return db, nil })
 	space := dbo4spaceus.NewSpaceEntry(spaceID)
 	space.Data.Type = coretypes.SpaceTypeFamily
@@ -371,7 +371,7 @@ func (r *fakeRunner) RunTurn(_ context.Context, request ports.ChatTurnRequest) (
 
 func setupChat(t *testing.T, runner ports.ChatRunner) (facade.ContextWithUser, *Facade) {
 	t.Helper()
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	facade.SetDefaultSneatDBProvider(func(context.Context) (dal.DB, error) { return db, nil })
 	space := dbo4spaceus.NewSpaceEntry(spaceID)
 	space.Data.Type = coretypes.SpaceTypeFamily

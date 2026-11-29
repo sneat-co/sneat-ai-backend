@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	dalrecord "github.com/dal-go/record"
 	"github.com/sneat-co/sneat-ai-backend/dbo4sneatai"
@@ -16,6 +15,7 @@ import (
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/facade"
 	"github.com/sneat-co/sneat-go-core/models/dbmodels"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
 
 type fakeTx struct {
@@ -39,7 +39,7 @@ func (f fakeTx) Get(ctx context.Context, record dalrecord.Record) error {
 }
 
 func TestQueryCommittedActions(t *testing.T) {
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	ctx := context.Background()
 	now := time.Now()
 	// Firestore forbids reads after writes in one transaction, so IDs are
@@ -78,7 +78,7 @@ func TestQueryCommittedActions(t *testing.T) {
 }
 
 func TestActionsAndConversations(t *testing.T) {
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	ctx := context.Background()
 	now := time.Now()
 	spaceID := coretypes.SpaceID("sp1")
@@ -171,7 +171,7 @@ func TestActionsAndConversations(t *testing.T) {
 }
 
 func TestFakeTxErrors(t *testing.T) {
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	ctx := context.Background()
 	spaceID := coretypes.SpaceID("sp1")
 	now := time.Now()
@@ -227,7 +227,7 @@ func TestFakeTxErrors(t *testing.T) {
 }
 
 func TestRunSpaceWorker(t *testing.T) {
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	facade.SetDefaultSneatDBProvider(func(context.Context) (dal.DB, error) { return db, nil })
 	ctx := context.Background()
 	now := time.Now()

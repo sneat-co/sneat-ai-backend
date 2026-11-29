@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dal-go/dalgo/adapters/dalgo2memory"
 	"github.com/dal-go/dalgo/dal"
 	"github.com/sneat-co/sneat-ai-backend/actionspec"
 	"github.com/sneat-co/sneat-ai-backend/dto4sneatai"
@@ -22,6 +21,7 @@ import (
 	"github.com/sneat-co/sneat-go-core/facade"
 	"github.com/sneat-co/sneat-go-core/models/dbmodels"
 	"github.com/sneat-co/sneat-go-core/sneatauth"
+	"github.com/sneat-co/sneat-go-core/sneatcoretesting"
 )
 
 const (
@@ -112,7 +112,7 @@ func (mockContactsPort) SetDateOfBirth(context.Context, string, string, string, 
 
 func setupServer(t *testing.T, runner ports.ChatRunner) *httptest.Server {
 	t.Helper()
-	db := dalgo2memory.New(dalgo2memory.FirestoreProfile())
+	db := sneatcoretesting.NewInMemoryTestDB()
 	facade.SetDefaultSneatDBProvider(func(context.Context) (dal.DB, error) { return db, nil })
 	apicore.GetAuthTokenFromHttpRequest = devAuthToken
 

@@ -6,7 +6,8 @@ package e2e
 
 import (
 	"bytes"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"net"
@@ -211,7 +212,7 @@ func (s *sneat) call(method, path string, body any, wantStatus int) map[string]a
 	s.t.Helper()
 	var r io.Reader
 	if body != nil {
-		b, err := json.Marshal(body)
+		b, err := json.Marshal(body, jsonv1.DefaultOptionsV1())
 		if err != nil {
 			s.t.Fatalf("marshal request for %s %s: %v", method, path, err)
 		}
@@ -234,7 +235,7 @@ func (s *sneat) call(method, path string, body any, wantStatus int) map[string]a
 	}
 	var out map[string]any
 	if len(data) > 0 {
-		if err := json.Unmarshal(data, &out); err != nil {
+		if err := json.Unmarshal(data, &out, jsonv1.DefaultOptionsV1()); err != nil {
 			s.t.Fatalf("%s %s: decode body %q: %v", method, path, string(data), err)
 		}
 	}

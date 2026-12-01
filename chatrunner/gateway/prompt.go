@@ -1,7 +1,8 @@
 package gateway
 
 import (
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -57,7 +58,7 @@ func buildPrompt(sc dto4sneatai.ContextResponse, request ports.ChatTurnRequest, 
 	var b strings.Builder
 	b.WriteString(contractText)
 	b.WriteString("\n\nSEMANTIC SCHEMA (JSON):\n")
-	schema, _ := json.Marshal(actionspec.CurrentSchema())
+	schema, _ := json.Marshal(actionspec.CurrentSchema(), jsonv1.DefaultOptionsV1())
 	b.Write(schema)
 	b.WriteString("\n\nSPACE CONTEXT:\n")
 	fmt.Fprintf(&b, "today=%s weekday=%s now=%s timezone=%s\n", sc.Today, sc.Weekday, sc.Now, sc.Space.Timezone)
@@ -84,7 +85,7 @@ func buildPrompt(sc dto4sneatai.ContextResponse, request ports.ChatTurnRequest, 
 	}
 	if draft != nil {
 		b.WriteString("\nDRAFT (open action " + draft.ActionID + ", still needs input):\n")
-		sem, _ := json.Marshal(draft.Semantic)
+		sem, _ := json.Marshal(draft.Semantic, jsonv1.DefaultOptionsV1())
 		b.Write(sem)
 		if draft.Question != "" {
 			b.WriteString("\nThe assistant last asked: " + draft.Question)
@@ -149,15 +150,15 @@ func parseOutput(text string) (output, error) {
 	if text == "" || !strings.HasPrefix(text, "{") {
 		return out, errors.New("model output is not a JSON object")
 	}
-	if err := json.Unmarshal([]byte(text), &out); err != nil {
+	if err := json.Unmarshal([]byte(text), &out, jsonv1.DefaultOptionsV1()); err != nil {
 		return out, fmt.Errorf("model output: %w", err)
 	}
 	if out.Semantic == nil && out.Query == nil && strings.TrimSpace(out.Reply) == "" {
 		// Bare Semantic object?
-		var probe map[string]json.RawMessage
-		if json.Unmarshal([]byte(text), &probe) == nil && hasAny(probe, "kind", "operations", "schedule", "birthday") {
+		var probe map[string]jsonv1.RawMessage
+		if json.Unmarshal([]byte(text), &probe, jsonv1.DefaultOptionsV1()) == nil && hasAny(probe, "kind", "operations", "schedule", "birthday") {
 			delete(probe, "language")
-			raw, _ := json.Marshal(probe)
+			raw, _ := json.Marshal(probe, jsonv1.DefaultOptionsV1())
 			if sem, err := actionspec.ParseSemantic(raw); err == nil {
 				out.Semantic = &sem
 			} else {
@@ -176,7 +177,7 @@ func parseOutput(text string) (output, error) {
 	return out, nil
 }
 
-func hasAny(m map[string]json.RawMessage, keys ...string) bool {
+func hasAny(m map[string]jsonv1.RawMessage, keys ...string) bool {
 	for _, k := range keys {
 		if _, ok := m[k]; ok {
 			return true

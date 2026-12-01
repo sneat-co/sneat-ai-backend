@@ -2,7 +2,8 @@ package claudecli
 
 import (
 	"bytes"
-	"encoding/json"
+	jsonv1 "encoding/json"
+	"encoding/json/v2"
 	"regexp"
 )
 
@@ -45,7 +46,7 @@ func parseStreamLine(line []byte) (streamEvent, bool) {
 	if len(line) == 0 {
 		return streamEvent{}, false
 	}
-	if err := json.Unmarshal(line, &ev); err != nil {
+	if err := json.Unmarshal(line, &ev, jsonv1.DefaultOptionsV1()); err != nil {
 		return streamEvent{}, false
 	}
 	if ev.Type == "" {

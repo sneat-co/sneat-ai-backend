@@ -1,11 +1,11 @@
 ---
-format: https://specscore.md/feature-specification
+format: https://specscore.org/feature-specification
 status: Implementing
 ---
 
 # Feature: Action Protocol
 
-> [SpecScore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-co/sneat-ai-backend/spec/features/action-protocol?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-co/sneat-ai-backend/spec/features/action-protocol?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-co/sneat-ai-backend/spec/features/action-protocol?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-co/sneat-ai-backend/spec/features/action-protocol?op=request-change) |
+> [SpecsCore.**Studio**](https://specscore.studio): | [Explore](https://specscore.studio/app/github.com/sneat-co/sneat-ai-backend/spec/features/action-protocol?op=explore) | [Edit](https://specscore.studio/app/github.com/sneat-co/sneat-ai-backend/spec/features/action-protocol?op=edit) | [Ask question](https://specscore.studio/app/github.com/sneat-co/sneat-ai-backend/spec/features/action-protocol?op=ask) | [Request change](https://specscore.studio/app/github.com/sneat-co/sneat-ai-backend/spec/features/action-protocol?op=request-change) |
 **Status:** Implementing
 **Source Ideas:** —
 
@@ -135,3 +135,6 @@ Then validation returns one blocking question with two options and `canCommit` f
 
 - Fold `actionspec` into `sneat-go-core/convospec` so the Telegram runtime shares one schema (part 2).
 - Listus item ↔ contact link and due date through linkage instead of title rendering (part 2).
+
+---
+*This document follows the https://specscore.org/feature-specification*

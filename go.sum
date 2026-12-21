@@ -7,8 +7,8 @@ github.com/bits-and-blooms/bitset v1.29.0/go.mod h1:7hO7Gc7Pp1vODcmWvKMRA9BNmbv6
 github.com/bots-go-framework/bots-fw-store v0.14.2 h1:j/tiJ15/ZaKg5vjcvU4nNotzWMzZPiPdiw33ESTzS+c=
 github.com/bots-go-framework/bots-fw-store v0.14.2/go.mod h1:UcXrzir1gspGM7NAOThs0lP/QHPX/pWe81HK5wy7Ndo=
 github.com/creack/pty v1.1.9/go.mod h1:oKZEueFk5CKHvIhNR5MUki03XCEU+Q6VDXinZuGJ33E=
-github.com/crediterra/money v0.4.3 h1:OT5ca1CGjLydw3oNE06QFCJ4LkzkOdNnkoT11hWhyDU=
-github.com/crediterra/money v0.4.3/go.mod h1:v1LjiUrGIVmK0L070iz4ghVDhqVGiyd9vNX0XJOLGak=
+github.com/crediterra/money v0.4.4 h1:OJSL2EwFUd2MVP0okVPBiXzmNLkxeNm5c7p+bh3Bhtk=
+github.com/crediterra/money v0.4.4/go.mod h1:v1LjiUrGIVmK0L070iz4ghVDhqVGiyd9vNX0XJOLGak=
 github.com/dal-go/dalgo v0.105.5 h1:hFEeasc7vlawibZ9i3tE3bcOXMCoIAN7JaGP9qU80+I=
 github.com/dal-go/dalgo v0.105.5/go.mod h1:phnBOlB2WTlOf3wcRp6YC/h8nX4X/F39M+EquXZSJLw=
 github.com/dal-go/record v0.1.6-0.20261201094123-a7001b3b931a h1:2Nx+YDFp67QSudMeLX/W/G5tWrP1tk5+H7ANR4pdK3E=
@@ -34,8 +34,8 @@ github.com/sneat-co/sneat-ext-contracts/contactus v0.12.14-0.20261128103951-7adf
 github.com/sneat-co/sneat-ext-contracts/contactus v0.12.14-0.20261128103951-7adf1035b7e6/go.mod h1:aF74sNNs6PPD1tyoOU0XGPLTWaypLnY2xXDcGZKFqZA=
 github.com/sneat-co/sneat-ext-contracts/media v0.1.2 h1:xskxD0M5c3yiA/GPr12he3XJDbYogjOuB7yB0GDc1FI=
 github.com/sneat-co/sneat-ext-contracts/media v0.1.2/go.mod h1:h9Oe1tfafplZzHu8JhDNmyHkKKiYSP77qKPH6TAFj9k=
-github.com/sneat-co/sneat-go-core v0.91.11 h1:nMkoEZHTXWHBcSux/tX4Ly7FyPOTYSsecWvp6RujAeI=
-github.com/sneat-co/sneat-go-core v0.91.11/go.mod h1:n1eQ4yG4tNRXoTHoLj+/Ifxhx7qSMF4tR4INyBv4I2Q=
+github.com/sneat-co/sneat-go-core v0.91.12 h1:/rC+8SLVTq7WtizbguU3h+oYVymuhyf+/zEOp/KicfY=
+github.com/sneat-co/sneat-go-core v0.91.12/go.mod h1:NF3c+rTzFwX4tAVtM532n27hOQpnV9vhxBquHYr28+4=
 github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+wExME=
 github.com/stretchr/testify v1.5.1/go.mod h1:5W2xD1RspED5o8YsWQXVCued0rvSQ+mT+I5cxcmMvtA=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=

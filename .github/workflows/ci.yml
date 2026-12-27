@@ -78,4 +78,4 @@ jobs:
         with:
           module: e2e
           profile: ${{ runner.temp }}/go-coverage.out
-          minimum: '79/358'
+          minimum: '83/358'

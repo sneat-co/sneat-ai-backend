@@ -64,3 +64,28 @@ EOF
 		t.Fatalf("unexpected metrics: %v", metrics)
 	}
 }
+
+func TestOffline_LiveOptIn(t *testing.T) {
+	for _, value := range []string{"", "true", "0", "1"} {
+		t.Setenv("SNEAT_AI_E2E", value)
+		entered := false
+		t.Run("gate="+value, func(t *testing.T) {
+			skipUnlessLive(t)
+			entered = true
+		})
+		if entered != (value == "1") {
+			t.Errorf("gate entered = %v for %q", entered, value)
+		}
+	}
+}
+
+func TestOffline_ServerDirectory(t *testing.T) {
+	t.Setenv("SNEAT_GO_DIR", "")
+	if got := sneatGoDir(); got != "/home/ai/projects/sneat-co/sneat-go" {
+		t.Errorf("unexpected default path %q", got)
+	}
+	t.Setenv("SNEAT_GO_DIR", "../host")
+	if got := sneatGoDir(); got != "../host" {
+		t.Errorf("override ignored: %q", got)
+	}
+}

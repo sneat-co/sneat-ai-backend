@@ -6,7 +6,7 @@ require (
 	github.com/dal-go/dalgo v0.105.6
 	github.com/dal-go/record v0.1.6-0.20261201094123-a7001b3b931a
 	github.com/sneat-co/sneat-core-modules v0.144.5
-	github.com/sneat-co/sneat-go-core v0.93.8
+	github.com/sneat-co/sneat-go-core v0.93.9
 	github.com/strongo/validation v0.0.21
 )
 

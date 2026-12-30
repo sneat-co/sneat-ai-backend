@@ -141,6 +141,16 @@ type CalendarPort interface {
 	AdjustOccurrence(ctx context.Context, userID, spaceID, happeningID, slotID, date string, cancel bool, newStart string) error
 }
 
+// ErrOccurrenceEditsPaused is returned when Calendar occurrence edits are
+// temporarily paused by the host and a commit would call AdjustOccurrence.
+// Callers should treat this error as retryable (HTTP 503 with Retry-After).
+var ErrOccurrenceEditsPaused = &retryableError{msg: "calendar occurrence edits are temporarily paused; please retry shortly"}
+
+type retryableError struct{ msg string }
+
+func (e *retryableError) Error() string   { return e.msg }
+func (e *retryableError) Retryable() bool { return true }
+
 // Ports bundles every dependency the facade needs.
 type Ports struct {
 	Contacts ContactsPort
@@ -148,6 +158,10 @@ type Ports struct {
 	Calendar CalendarPort
 	// Now is the clock; defaults to time.Now.
 	Now func() time.Time
+	// OccurrenceEditsPaused, when true, refuses schedule commits that would
+	// call Calendar.AdjustOccurrence before any write or claim is made.
+	// Defaults to false; set by the host (never read from env by this library).
+	OccurrenceEditsPaused bool
 }
 
 // ToolCallSummary is a presentation-safe record of one tool invocation a

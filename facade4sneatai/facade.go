@@ -67,6 +67,10 @@ var ErrCommitInProgress = errors.New("commit already in progress")
 // ErrNotCommittable is returned when validation does not allow a commit.
 var ErrNotCommittable = errors.New("action cannot be committed: validation requires input")
 
+// ErrOccurrenceEditsPaused is returned when Calendar occurrence edits are
+// temporarily paused by the host and a commit would call AdjustOccurrence.
+var ErrOccurrenceEditsPaused = ports.ErrOccurrenceEditsPaused
+
 // spaceCtx is the Space context loaded for validation and commit.
 type spaceCtx struct {
 	space      dbo4spaceus.SpaceEntry
@@ -393,6 +397,9 @@ func (f *Facade) CommitAction(ctx facade.ContextWithUser, request dto4sneatai.Co
 		if dbo.Status == dbo4sneatai.StatusCommitting && dbo.CommitAttemptAt != nil && now.Sub(*dbo.CommitAttemptAt) < 2*time.Minute {
 			return validation.NewBadRequestError(ErrCommitInProgress)
 		}
+		if err := f.checkOccurrenceEditsPaused(ctx, sc, dbo.Language, dbo.Semantic, dbo.LastCommit()); err != nil {
+			return err
+		}
 		dbo.Status = dbo4sneatai.StatusCommitting
 		dbo.CommitAttemptAt = &now
 		dbo.UpdatedAt = now
@@ -468,11 +475,24 @@ func (f *Facade) upsertClientDraft(ctx facade.ContextWithUser, sc *spaceCtx, req
 			// resolved semantic and the audit trail untouched.
 			return nil
 		}
+		sem := actionspec.Merge(actionspec.Semantic{}, *request.Semantic)
+		effectiveLang := lang
+		var prev *dbo4sneatai.CommitResult
+		if exists {
+			effectiveLang = dbo.Language
+			prev = dbo.LastCommit()
+		}
+		// A repeat of the last completed request is answered from its receipt.
+		if prev == nil || prev.SemanticHash != semanticHash(*request.Semantic) {
+			if err := f.checkOccurrenceEditsPaused(ctx, sc, effectiveLang, sem, prev); err != nil {
+				return err
+			}
+		}
 		if request.Utterance != "" {
 			dbo.Utterances = append(dbo.Utterances, dbo4sneatai.Utterance{At: now, Text: request.Utterance, Language: request.Language})
 		}
 		dbo.Patches = append(dbo.Patches, dbo4sneatai.Patch{At: now, Semantic: *request.Semantic})
-		dbo.Semantic = actionspec.Merge(actionspec.Semantic{}, *request.Semantic)
+		dbo.Semantic = sem
 		dbo.CandidateHash = semanticHash(*request.Semantic)
 		dbo.Kind = string(dbo.Semantic.Kind)
 		dbo.UpdatedAt = now
@@ -583,7 +603,7 @@ func (f *Facade) performCommit(ctx facade.ContextWithUser, sc *spaceCtx, dbo *db
 		link := f.links.Happening(sc.info.Type, spaceID, id)
 		result.Entities = append(result.Entities, dbo4sneatai.EntityRef{Extension: "calendarius", Collection: "happenings", ID: id, Title: input.Title, Op: "created", Link: link})
 		result.Links = []string{link}
-		for _, ex := range s.Schedule.Exceptions {
+		for _, ex := range pendingExceptions(s, nil) {
 			if err := f.ports.Calendar.AdjustOccurrence(ctx, userID, spaceID, id, ex.Weekday, ex.ResolvedDate, ex.Cancel, ex.Time); err != nil {
 				return result, fmt.Errorf("apply exception %s: %w", ex.ResolvedDate, err)
 			}
@@ -669,19 +689,8 @@ func (f *Facade) amendSchedule(ctx facade.ContextWithUser, sc *spaceCtx, lang st
 		}
 		changes = append(changes, i18n4sneatai.T(lang, "summary.amend.slot", i18n4sneatai.Weekday(lang, sl.Weekday, "nom"), ps.Start))
 	}
-	applied := map[string]bool{}
-	for _, e := range prev.Entities {
-		if e.Op == "adjusted" {
-			applied[e.ID] = true
-		}
-	}
-	for _, ex := range s.Schedule.Exceptions {
-		// The key carries the effect, so "move Saturday to 12" followed by
-		// "and not this Saturday" applies both in turn.
-		key := fmt.Sprintf("%s/%s/cancel=%v/time=%s", ex.ResolvedDate, ex.Weekday, ex.Cancel, ex.Time)
-		if applied[key] {
-			continue
-		}
+	for _, ex := range pendingExceptions(s, prev) {
+		key := adjustmentKey(ex)
 		if err := f.ports.Calendar.AdjustOccurrence(ctx, userID, spaceID, prev.HappeningID, ex.Weekday, ex.ResolvedDate, ex.Cancel, ex.Time); err != nil {
 			return result, fmt.Errorf("adjust %s: %w", ex.ResolvedDate, err)
 		}
@@ -703,6 +712,59 @@ func (f *Facade) amendSchedule(ctx facade.ContextWithUser, sc *spaceCtx, lang st
 		result.Summary = strings.Join(changes, "; ")
 	}
 	return result, nil
+}
+
+// adjustmentKey identifies one per-date exception effect, so "move Saturday
+// to 12" followed by "and not this Saturday" applies both in turn.
+func adjustmentKey(ex actionspec.Exception) string {
+	return fmt.Sprintf("%s/%s/cancel=%v/time=%s", ex.ResolvedDate, ex.Weekday, ex.Cancel, ex.Time)
+}
+
+// pendingExceptions returns the exceptions of s that have not already been
+// applied in prev. For a new schedule (prev == nil or without a HappeningID),
+// every exception is pending.
+func pendingExceptions(s actionspec.Semantic, prev *dbo4sneatai.CommitResult) []actionspec.Exception {
+	if s.InferKind() != actionspec.KindSchedule || s.Schedule == nil || len(s.Schedule.Exceptions) == 0 {
+		return nil
+	}
+	if prev == nil || prev.HappeningID == "" {
+		return s.Schedule.Exceptions
+	}
+	applied := make(map[string]bool, len(prev.Entities))
+	for _, e := range prev.Entities {
+		if e.Op == "adjusted" {
+			applied[e.ID] = true
+		}
+	}
+	var pending []actionspec.Exception
+	for _, ex := range s.Schedule.Exceptions {
+		if !applied[adjustmentKey(ex)] {
+			pending = append(pending, ex)
+		}
+	}
+	return pending
+}
+
+// checkOccurrenceEditsPaused refuses a commit before any claim or write when
+// Calendar occurrence edits are paused and the commit would call
+// AdjustOccurrence at least once.
+func (f *Facade) checkOccurrenceEditsPaused(ctx facade.ContextWithUser, sc *spaceCtx, lang string, sem actionspec.Semantic, prev *dbo4sneatai.CommitResult) error {
+	if !f.ports.OccurrenceEditsPaused || sem.Schedule == nil || len(sem.Schedule.Exceptions) == 0 {
+		// Validation never adds exceptions, so skip its reads when there are none.
+		return nil
+	}
+	committedHappening := ""
+	if prev != nil {
+		committedHappening = prev.HappeningID
+	}
+	v := semlint.Validate(f.lintContext(ctx, sc, lang, committedHappening), sem)
+	if !v.CanCommit {
+		return nil
+	}
+	if len(pendingExceptions(v.Semantic, prev)) > 0 {
+		return ErrOccurrenceEditsPaused
+	}
+	return nil
 }
 
 func portSlot(sl actionspec.Slot, tz string) ports.Slot {

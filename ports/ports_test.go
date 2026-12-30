@@ -31,3 +31,12 @@ func TestContact_DisplayName(t *testing.T) {
 		}
 	}
 }
+
+func TestErrOccurrenceEditsPaused(t *testing.T) {
+	if ErrOccurrenceEditsPaused.Error() == "" {
+		t.Fatal("expected non-empty error message")
+	}
+	if !ErrOccurrenceEditsPaused.Retryable() {
+		t.Fatal("expected ErrOccurrenceEditsPaused to be retryable")
+	}
+}

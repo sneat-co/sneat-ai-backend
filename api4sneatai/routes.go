@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/sneat-co/sneat-ai-backend/dto4sneatai"
@@ -104,7 +105,8 @@ func (h handlers) commit(w http.ResponseWriter, r *http.Request) {
 	}
 	response, err := h.f.CommitAction(ctxWithUser, request)
 	if errors.Is(err, facade4sneatai.ErrOccurrenceEditsPaused) {
-		writeServiceUnavailable(w, r, "action_commit", err)
+		log.Printf("action_commit refused: %v", err)
+		writeServiceUnavailable(w, r, "action_commit", facade4sneatai.ErrOccurrenceEditsPaused)
 		return
 	}
 	apicore.ReturnJSON(ctxWithUser, w, r, http.StatusOK, err, response)

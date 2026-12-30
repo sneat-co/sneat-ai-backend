@@ -15,7 +15,7 @@ const (
 )
 
 // KeyOccurrenceEditsPaused is the message key shown to chat users when
-// Calendar occurrence edits are temporarily paused and nothing was saved.
+// Calendar occurrence edits are temporarily paused and the calendar was not changed.
 const KeyOccurrenceEditsPaused = "err.occurrence_edits_paused"
 
 // Pick returns the response language: message language when clear, then the
@@ -108,7 +108,7 @@ var en = map[string]string{
 	"err.slot.key":               "A slot needs a weekday or a date.",
 	"err.exception.slot":         "There is no %s slot to make an exception for.",
 	"err.exception.cancel":       "Cancelling a single occurrence is not supported yet; I can move it to another time or you can cancel it in the calendar.",
-	KeyOccurrenceEditsPaused:     "Calendar date edits are temporarily paused, so nothing was saved. Please try again soon.",
+	KeyOccurrenceEditsPaused:     "Edits to individual calendar dates are briefly paused, so nothing was changed in the calendar. Please try again soon.",
 	"err.deadline.anchor":        "Could not resolve the deadline: %s.",
 	"summary.buy":                "Add %s to %s",
 	"summary.clear":              "Remove every item from %s",
@@ -161,7 +161,7 @@ var ru = map[string]string{
 	"err.slot.key":               "Для слота нужен день недели или дата.",
 	"err.exception.slot":         "Нет слота «%s», для которого сделать исключение.",
 	"err.exception.cancel":       "Отмена одного занятия пока не поддерживается; могу перенести его на другое время, либо отмените его в календаре.",
-	KeyOccurrenceEditsPaused:     "Изменения отдельных дат в календаре временно приостановлены, поэтому ничего не сохранено. Пожалуйста, попробуйте чуть позже.",
+	KeyOccurrenceEditsPaused:     "Изменения отдельных дат в календаре временно приостановлены, поэтому в календаре ничего не изменилось. Пожалуйста, попробуйте чуть позже.",
 	"err.deadline.anchor":        "Не удалось определить срок: %s.",
 	"summary.buy":                "Добавить %s в %s",
 	"summary.clear":              "Удалить всё из «%s»",

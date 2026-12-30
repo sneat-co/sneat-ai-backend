@@ -482,8 +482,11 @@ func (f *Facade) upsertClientDraft(ctx facade.ContextWithUser, sc *spaceCtx, req
 			effectiveLang = dbo.Language
 			prev = dbo.LastCommit()
 		}
-		if err := f.checkOccurrenceEditsPaused(ctx, sc, effectiveLang, sem, prev); err != nil {
-			return err
+		// A repeat of the last completed request is answered from its receipt.
+		if prev == nil || prev.SemanticHash != semanticHash(*request.Semantic) {
+			if err := f.checkOccurrenceEditsPaused(ctx, sc, effectiveLang, sem, prev); err != nil {
+				return err
+			}
 		}
 		if request.Utterance != "" {
 			dbo.Utterances = append(dbo.Utterances, dbo4sneatai.Utterance{At: now, Text: request.Utterance, Language: request.Language})
@@ -746,7 +749,8 @@ func pendingExceptions(s actionspec.Semantic, prev *dbo4sneatai.CommitResult) []
 // Calendar occurrence edits are paused and the commit would call
 // AdjustOccurrence at least once.
 func (f *Facade) checkOccurrenceEditsPaused(ctx facade.ContextWithUser, sc *spaceCtx, lang string, sem actionspec.Semantic, prev *dbo4sneatai.CommitResult) error {
-	if !f.ports.OccurrenceEditsPaused {
+	if !f.ports.OccurrenceEditsPaused || sem.Schedule == nil || len(sem.Schedule.Exceptions) == 0 {
+		// Validation never adds exceptions, so skip its reads when there are none.
 		return nil
 	}
 	committedHappening := ""

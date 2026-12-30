@@ -967,3 +967,38 @@ func TestPausedCommit_InvalidCandidateStillFailsValidation(t *testing.T) {
 		t.Fatalf("expected ErrNotCommittable for invalid candidate even while paused, got %v", err)
 	}
 }
+
+// A completed request stays answerable while paused even when a later candidate
+// that could not be committed is stored under the same action ID.
+func TestAC5_PausedRepeatAfterUncommittableCandidateReturnsStoredResult(t *testing.T) {
+	env := setupPauseEnv(t)
+	unpaused := env.newFacade(false, nil)
+	completed := scheduleWithExceptionSemantic()
+	incomplete := scheduleWithExceptionSemantic()
+	incomplete.Schedule.Slots = []actionspec.Slot{{Time: "10:00"}}
+	req := dto4sneatai.CommitActionRequest{
+		ActionRequest: dto4sneatai.ActionRequest{SpaceRequest: dto4spaceus.NewSpaceRequest(spaceID), ActionID: "act_ac5cli02"},
+		Semantic:      &completed,
+	}
+	first, err := unpaused.CommitAction(env.ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := req
+	other.Semantic = &incomplete
+	if _, err = unpaused.CommitAction(env.ctx, other); err == nil || !strings.Contains(err.Error(), ErrNotCommittable.Error()) {
+		t.Fatalf("expected the second candidate to need input, got %v", err)
+	}
+	env.ports.resetCalls()
+
+	repeat, err := env.newFacade(true, nil).CommitAction(env.ctx, req)
+	if err != nil {
+		t.Fatalf("repeat of a completed request must succeed while paused: %v", err)
+	}
+	if !repeat.Idempotent || !reflect.DeepEqual(repeat.Result, first.Result) {
+		t.Fatalf("stored result mismatch:\nfirst =%+v\nrepeat=%+v", first, repeat)
+	}
+	if len(env.ports.calendarCalls) != 0 {
+		t.Fatalf("expected zero calendar calls, got %v", env.ports.calendarCalls)
+	}
+}

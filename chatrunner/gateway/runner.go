@@ -21,6 +21,7 @@ import (
 	"github.com/sneat-co/sneat-ai-backend/actionspec"
 	"github.com/sneat-co/sneat-ai-backend/dbo4sneatai"
 	"github.com/sneat-co/sneat-ai-backend/dto4sneatai"
+	"github.com/sneat-co/sneat-ai-backend/i18n4sneatai"
 	"github.com/sneat-co/sneat-ai-backend/ports"
 	"github.com/sneat-co/sneat-core-modules/aigateway"
 	"github.com/sneat-co/sneat-core-modules/spaceus/dto4spaceus"
@@ -432,6 +433,10 @@ func (r *Runner) runAction(ctx facade.ContextWithUser, request ports.ChatTurnReq
 		Conversation:  request.ConversationID,
 	})
 	if err != nil {
+		if errors.Is(err, ports.ErrOccurrenceEditsPaused) {
+			response.Reply = i18n4sneatai.T(i18n4sneatai.Pick(lang, "", ""), i18n4sneatai.KeyOccurrenceEditsPaused)
+			return nil
+		}
 		return fmt.Errorf("commit action: %w", err)
 	}
 	response.Links = append(response.Links, commit.Result.Links...)

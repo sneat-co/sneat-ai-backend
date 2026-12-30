@@ -82,3 +82,20 @@ func TestJoin(t *testing.T) {
 		t.Errorf("expected 'яблоко, банан и груша', got %q", got)
 	}
 }
+
+func TestAC7_OccurrenceEditsPausedTranslationExistsInAllLanguages(t *testing.T) {
+	tables := map[string]map[string]string{
+		EN: en,
+		RU: ru,
+	}
+	for lang, table := range tables {
+		raw, ok := table[KeyOccurrenceEditsPaused]
+		if !ok || raw == "" {
+			t.Errorf("missing or empty %q translation for language %q", KeyOccurrenceEditsPaused, lang)
+		}
+		got := T(lang, KeyOccurrenceEditsPaused)
+		if got == "" || got == KeyOccurrenceEditsPaused {
+			t.Errorf("T(%q, %q) = %q, want translated message", lang, KeyOccurrenceEditsPaused, got)
+		}
+	}
+}

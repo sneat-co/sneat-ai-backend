@@ -5,6 +5,9 @@ package api4sneatai
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"log"
 	"net/http"
 
 	"github.com/sneat-co/sneat-ai-backend/dto4sneatai"
@@ -15,6 +18,7 @@ import (
 	"github.com/sneat-co/sneat-go-core/coretypes"
 	"github.com/sneat-co/sneat-go-core/extension"
 	"github.com/sneat-co/sneat-go-core/facade"
+	"github.com/sneat-co/sneat-go-core/httpserver"
 )
 
 // Routes of the Action Protocol (relative to the API host).
@@ -89,12 +93,36 @@ func (h handlers) validate(w http.ResponseWriter, r *http.Request) {
 		})
 }
 
+// retryAfterSeconds is the Retry-After delay returned with HTTP 503 when
+// Calendar occurrence edits are temporarily paused.
+const retryAfterSeconds = "30"
+
 func (h handlers) commit(w http.ResponseWriter, r *http.Request) {
 	var request dto4sneatai.CommitActionRequest
-	apicore.HandleAuthenticatedRequestWithBody(w, r, &request, verify.DefaultJsonWithAuthRequired, http.StatusOK,
-		func(ctx facade.ContextWithUser) (any, error) {
-			return h.f.CommitAction(ctx, request)
-		})
+	ctxWithUser, err := apicore.VerifyAuthenticatedRequestAndDecodeBody(w, r, verify.DefaultJsonWithAuthRequired, &request)
+	if err != nil {
+		return
+	}
+	response, err := h.f.CommitAction(ctxWithUser, request)
+	if errors.Is(err, facade4sneatai.ErrOccurrenceEditsPaused) {
+		log.Printf("action_commit refused: %v", err)
+		writeServiceUnavailable(w, r, "action_commit", facade4sneatai.ErrOccurrenceEditsPaused)
+		return
+	}
+	apicore.ReturnJSON(ctxWithUser, w, r, http.StatusOK, err, response)
+}
+
+func writeServiceUnavailable(w http.ResponseWriter, r *http.Request, from string, err error) {
+	httpserver.AccessControlAllowOrigin(w, r)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", retryAfterSeconds)
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error": map[string]string{
+			"from":    from,
+			"message": err.Error(),
+		},
+	})
 }
 
 func (h handlers) cancel(w http.ResponseWriter, r *http.Request) {
